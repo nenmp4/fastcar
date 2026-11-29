@@ -180,18 +180,7 @@ $totalEntradasVendaPendentes = array_sum(array_column($entradasVendaPendentes, '
 // ainda têm parcela LOCAL pendente (nunca convertida) — o cliente não recebe
 // boleto até alguém clicar. Mesmo critério do botão em admin/venda.php
 // (etapa vendido, plano mensal, parcela > 0 fora do Asaas); locação fora.
-$vendasSemAsaas = $db->query("
-    SELECT v.id, v.comprador_nome, v.data_venda, o.veiculo_marca, o.veiculo_modelo, o.veiculo_placa,
-           COUNT(l.id) AS qtd, COALESCE(SUM(l.valor), 0) AS total, MIN(l.data_vencimento) AS prox_venc
-    FROM vendas v
-    JOIN fin_lancamentos l ON l.venda_id = v.id AND l.parcela_numero > 0
-         AND COALESCE(l.origem, '') != 'asaas' AND l.status IN ('pendente', 'atrasado')
-    LEFT JOIN oportunidades o ON o.id = v.oportunidade_id
-    WHERE v.etapa = 'vendido' AND COALESCE(v.tipo_contrato, 'venda') != 'locacao'
-      AND COALESCE(v.parcelamento_periodicidade, 'mensal') != 'semanal'
-    GROUP BY v.id
-    ORDER BY prox_venc ASC, v.id ASC
-")->fetchAll(PDO::FETCH_ASSOC);
+$vendasSemAsaas = listarVendasSemCobrancaAsaas();
 
 // 27/10/2026 — despesas operacionais (puxada, despachante...) lançadas pelo
 // consultor com comprovante; o financeiro confere e aprova (marca pago) ou recusa.
@@ -448,32 +437,7 @@ $carrosVendidos = $stmtCarrosVendidos->fetch(PDO::FETCH_ASSOC) ?: ['qtd' => 0, '
   <?php endif; ?>
 </div>
 
-<?php if ($vendasSemAsaas): $podeAbrirVenda = podeAcessarVendas(); ?>
-<div class="card" style="border-left:4px solid #dc2626">
-  <h2 style="margin-bottom:1rem">💳 Venda assinada sem cobrança no Asaas (<?= count($vendasSemAsaas) ?>)</h2>
-  <p style="color:var(--muted);font-size:.85rem;margin-top:-.5rem">
-    Contrato já assinado, mas as parcelas ainda estão só no sistema — <strong>o cliente não recebe boleto/Pix</strong>
-    até alguém abrir a venda e clicar em <strong>"💳 Gerar cobrança real no Asaas"</strong> (card do parcelamento).
-    A entrada fica de fora: ela é conferida pelo extrato do C6.
-    <?= asaasConfigured() ? '' : ' ⚠️ Chave do Asaas não configurada em Configurações.' ?>
-  </p>
-  <table class="tabela-oportunidades">
-    <thead><tr><th>Venda</th><th>Comprador</th><th>Veículo</th><th>Parcelas no sistema</th><th>Próx. vencimento</th><th></th></tr></thead>
-    <tbody>
-    <?php foreach ($vendasSemAsaas as $va): $atrasada = $va['prox_venc'] && $va['prox_venc'] < date('Y-m-d'); ?>
-      <tr>
-        <td>#<?= (int)$va['id'] ?><?= $va['data_venda'] ? '<br><small>assinada ' . date('d/m/Y', strtotime($va['data_venda'])) . '</small>' : '' ?></td>
-        <td><?= e($va['comprador_nome'] ?: '—') ?></td>
-        <td><?= e(trim(($va['veiculo_marca'] ?? '') . ' ' . ($va['veiculo_modelo'] ?? '')) ?: '—') ?><?= $va['veiculo_placa'] ? '<br><small>' . e($va['veiculo_placa']) . '</small>' : '' ?></td>
-        <td><?= (int)$va['qtd'] ?> · R$ <?= number_format((float)$va['total'], 2, ',', '.') ?></td>
-        <td><?= $va['prox_venc'] ? date('d/m/Y', strtotime($va['prox_venc'])) : '—' ?><?= $atrasada ? '<br><span class="badge badge-atraso">⚠️ já venceu</span>' : '' ?></td>
-        <td><?php if ($podeAbrirVenda): ?><a class="btn" href="/admin/venda.php?id=<?= (int)$va['id'] ?>#parcelamento">Abrir venda</a><?php else: ?><small>peça pro vendedor/admin gerar</small><?php endif; ?></td>
-      </tr>
-    <?php endforeach; ?>
-    </tbody>
-  </table>
-</div>
-<?php endif; ?>
+<?php include __DIR__ . '/_card_vendas_sem_asaas.php'; ?>
 
 <div class="card">
   <h2 style="margin-bottom:1rem">💰 Entrada de venda de veículo — a conciliar</h2>

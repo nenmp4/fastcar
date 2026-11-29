@@ -466,19 +466,8 @@ function marcarNotificacoesLidas(int $usuarioId, ?array $tipos = null): void {
 function notificarVendaSemCobrancaAsaas(int $vendaId): void {
     try {
         $db = getDB();
-        $st = $db->prepare("
-            SELECT v.id, v.comprador_nome, o.veiculo_marca, o.veiculo_modelo, o.veiculo_placa,
-                   COUNT(l.id) AS qtd, COALESCE(SUM(l.valor), 0) AS total
-            FROM vendas v
-            JOIN fin_lancamentos l ON l.venda_id = v.id AND l.parcela_numero > 0
-                 AND COALESCE(l.origem, '') != 'asaas' AND l.status IN ('pendente', 'atrasado')
-            LEFT JOIN oportunidades o ON o.id = v.oportunidade_id
-            WHERE v.id = ? AND v.etapa = 'vendido' AND COALESCE(v.tipo_contrato, 'venda') != 'locacao'
-              AND COALESCE(v.parcelamento_periodicidade, 'mensal') != 'semanal'
-            GROUP BY v.id
-        ");
-        $st->execute([$vendaId]);
-        $v = $st->fetch(PDO::FETCH_ASSOC);
+        require_once __DIR__ . '/financeiro.php';
+        $v = listarVendasSemCobrancaAsaas(null, $vendaId)[0] ?? null;
         if (!$v) return;
         if (avisoRepetidoRecente('aviso_venda_sem_asaas_' . $vendaId, 30 * 86400)) return;
 

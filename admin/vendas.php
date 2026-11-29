@@ -1260,6 +1260,8 @@ $filtroEspecialVendasLabel = [
 </div>
 <?php endif; ?>
 
+<?php $vendasSemAsaas = listarVendasSemCobrancaAsaas($souDono ? $meuId : null); include __DIR__ . '/_card_vendas_sem_asaas.php'; ?>
+
 <div class="stat-grid">
     <a class="stat-card" href="/admin/vendas.php">
         <div class="valor"><?= (int)$stats['ativas'] ?></div>

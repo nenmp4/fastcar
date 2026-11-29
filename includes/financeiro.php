@@ -1095,3 +1095,30 @@ function finGerarDespesasFixasDoMes(): array {
 
     return ['criadas' => $criadas, 'puladas' => $puladas, 'erros' => $erros];
 }
+
+/**
+ * 29/11/2026 — vendas já assinadas com parcela ainda só no sistema (o
+ * cliente não recebe boleto até "💳 Gerar cobrança real no Asaas" na venda).
+ * Fonte única do card no Financeiro, no dashboard de Vendas e no dashboard
+ * principal (admin/_card_vendas_sem_asaas.php) e do aviso
+ * notificarVendaSemCobrancaAsaas(). $responsavelId = só a carteira dele.
+ */
+function listarVendasSemCobrancaAsaas(?int $responsavelId = null, ?int $vendaId = null): array {
+    $where = ["v.etapa = 'vendido'", "COALESCE(v.tipo_contrato, 'venda') != 'locacao'", "COALESCE(v.parcelamento_periodicidade, 'mensal') != 'semanal'"];
+    $params = [];
+    if ($responsavelId !== null) { $where[] = 'v.responsavel_id = ?'; $params[] = $responsavelId; }
+    if ($vendaId !== null) { $where[] = 'v.id = ?'; $params[] = $vendaId; }
+    $st = getDB()->prepare("
+        SELECT v.id, v.comprador_nome, v.data_venda, o.veiculo_marca, o.veiculo_modelo, o.veiculo_placa,
+               COUNT(l.id) AS qtd, COALESCE(SUM(l.valor), 0) AS total, MIN(l.data_vencimento) AS prox_venc
+        FROM vendas v
+        JOIN fin_lancamentos l ON l.venda_id = v.id AND l.parcela_numero > 0
+             AND COALESCE(l.origem, '') != 'asaas' AND l.status IN ('pendente', 'atrasado')
+        LEFT JOIN oportunidades o ON o.id = v.oportunidade_id
+        WHERE " . implode(' AND ', $where) . "
+        GROUP BY v.id
+        ORDER BY prox_venc ASC, v.id ASC
+    ");
+    $st->execute($params);
+    return $st->fetchAll(PDO::FETCH_ASSOC);
+}
