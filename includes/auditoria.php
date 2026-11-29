@@ -282,6 +282,8 @@ function auditoriaRotuloEvento(string $evento): string {
         'ouvidoria_mensagem_excluida' => '🗑️ Ouvidoria: mensagem excluída',
         'cobranca_enviada' => '💬 Cobrança enviada (WhatsApp da ouvidoria)',
         'cobranca_baixa' => '💰 Baixa de cobrança (pagamento confirmado)',
+        'asaas_cobranca_automatica' => '💳 Cobrança gerada no Asaas automaticamente (contrato assinado)',
+        'asaas_cobranca_automatica_falhou' => '⚠️ Cobrança automática no Asaas falhou',
         'cobranca_automatica' => '🤖 Cobrança automática (WhatsApp da ouvidoria)',
         'ouvidoria_comprovante' => '🧾 Comprovante recebido na ouvidoria',
         'ouvidoria_assunto_alterado' => '🏷️ Ouvidoria: assunto alterado',

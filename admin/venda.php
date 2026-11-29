@@ -401,59 +401,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 // de quando a venda assina) nunca roda nesse caso — seu
                 // próprio guard já desiste assim que vê o plano local já
                 // existente, é exatamente essa lacuna que este botão cobre.
-                if ($v['etapa'] !== 'vendido') {
-                    $erro = 'Só dá pra gerar cobrança real no Asaas depois do contrato assinado.';
-                } elseif (!asaasConfigured()) {
-                    $erro = 'Chave da API Asaas não configurada em Configurações.';
-                } elseif (!$v['parcelamento_qtd_parcelas'] || !$v['parcelamento_valor_parcela'] || !$v['parcelamento_primeira_parcela_data']) {
-                    $erro = 'Nenhum plano de parcelamento local pra converter — gere um acima primeiro.';
-                } elseif (($v['parcelamento_periodicidade'] ?: 'mensal') === 'semanal') {
-                    // 22/10/2026 — nunca confia só em esconder o botão na
-                    // tela; o Asaas (installmentCount) não cobra com
-                    // cadência semanal, então essa conversão é sempre
-                    // recusada no servidor pra plano semanal.
-                    $erro = 'Esse plano é semanal — o Asaas só cobra com cadência mensal, essa conversão não está disponível.';
+                // 29/11/2026 — núcleo único em asaasConverterParcelamentoLocalVenda()
+                // (includes/financeiro.php), também usado na geração automática.
+                $rConv = asaasConverterParcelamentoLocalVenda((int)$id, ($_POST['forcar_asaas'] ?? '') === '1');
+                if ($rConv['ok']) {
+                    $sucesso = "Cobrança parcelada criada no Asaas — {$rConv['criadas']} parcela(s). A entrada continua como lançamento local, intocada.";
                 } else {
-                    $asaasCustomerId = asaasCriarClienteSeNecessario((string)$v['comprador_nome'], (string)$v['comprador_cpf'], (string)$v['comprador_telefone'], (string)$v['comprador_email']);
-                    if (!$asaasCustomerId) {
-                        $erro = 'Não foi possível criar/localizar o cliente no Asaas — confira os dados do comprador (nome/CPF) e a chave da API.';
-                    } else {
-                        // 29/11/2026, "clientes que já gerou no Asaas não
-                        // duplicar": (1) trava por venda contra clique duplo /
-                        // 2 pessoas ao mesmo tempo; (2) se o cliente já tem
-                        // cobrança no Asaas que não é de outra venda (gerada
-                        // direto no painel), para e pede conferência —
-                        // "gerar mesmo assim" só com a caixa marcada.
-                        $lockDir = __DIR__ . '/../storage/cache';
-                        if (!is_dir($lockDir)) @mkdir($lockDir, 0775, true);
-                        $lockAsaas = @fopen($lockDir . '/asaas_venda_' . $id . '.lock', 'c');
-                        $existentes = ($_POST['forcar_asaas'] ?? '') === '1' ? [] : asaasCobrancasExistentesDoCliente($asaasCustomerId, $id);
-                        $jaTemDestaVenda = $db->prepare("SELECT COUNT(*) FROM fin_lancamentos WHERE venda_id = ? AND origem = 'asaas' AND status != 'cancelado' AND parcela_numero > 0");
-                        $jaTemDestaVenda->execute([$id]);
-                        if (!$lockAsaas || !flock($lockAsaas, LOCK_EX | LOCK_NB)) {
-                            $erro = 'Essa cobrança já está sendo gerada (clique duplo ou outra pessoa) — aguarde e recarregue a página.';
-                        } elseif ((int)$jaTemDestaVenda->fetchColumn() > 0) {
-                            $erro = 'Essa venda já tem a cobrança gerada no Asaas — nada foi criado de novo.';
-                        } elseif ($existentes) {
-                            $somaEx = array_sum(array_column($existentes, 'valor'));
-                            $erro = 'Esse cliente já tem ' . count($existentes) . ' cobrança(s) no Asaas (R$ ' . number_format($somaEx, 2, ',', '.')
-                                . ') que não estão ligadas a outra venda — provavelmente já foi gerado direto no Asaas. Nada foi criado. '
-                                . 'Confira em Financeiro → Asaas; se for mesmo outra cobrança, marque "gerar mesmo assim" e tente de novo.';
-                            $avisoAsaasExistente = true;
-                        } else {
-                        finCancelarParcelasPendentesVenda($id);
-                        $r = asaasGerarCobrancaParceladaVenda(
-                            $id, $asaasCustomerId, (float)$v['parcelamento_valor_parcela'], (int)$v['parcelamento_qtd_parcelas'],
-                            (string)$v['parcelamento_primeira_parcela_data'], "Venda #{$id} — " . trim((string)$v['veiculo_marca'] . ' ' . $v['veiculo_modelo'])
-                        );
-                        if ($r['ok']) {
-                            $sucesso = "Cobrança parcelada criada no Asaas — {$r['criadas']} parcela(s). A entrada continua como lançamento local, intocada.";
-                        } else {
-                            $erro = 'Falha ao gerar cobrança no Asaas: ' . $r['erro'];
-                        }
-                        }
-                        if ($lockAsaas) { @flock($lockAsaas, LOCK_UN); @fclose($lockAsaas); }
-                    }
+                    $erro = $rConv['erro'];
+                    if ($rConv['existentes']) $avisoAsaasExistente = true;
                 }
             } elseif ($acao === 'sincronizar_parcelas_asaas') {
                 // 29/11/2026, "sincronizar as parcelas" — puxa na hora o status

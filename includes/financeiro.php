@@ -1136,6 +1136,94 @@ function listarVendasSemCobrancaAsaas(?int $responsavelId = null, ?int $vendaId 
 }
 
 /**
+ * 29/11/2026 — núcleo do "💳 Gerar cobrança real no Asaas" (antes só dentro
+ * de admin/venda.php), compartilhado com a geração AUTOMÁTICA quando todos
+ * assinam. Cancela só as parcelas locais pendentes (nunca a entrada) e
+ * recria no Asaas com os termos já salvos na venda. Travas contra duplicar:
+ * lock por venda, venda que já tem parcela no Asaas, e cliente (mesmo CPF)
+ * com cobrança no Asaas que não é de outra venda — essa só passa com
+ * $forcar. Devolve ['ok','criadas','erro','existentes' (bool)].
+ */
+function asaasConverterParcelamentoLocalVenda(int $vendaId, bool $forcar = false): array {
+    $db = getDB();
+    $st = $db->prepare("SELECT v.*, o.veiculo_marca, o.veiculo_modelo FROM vendas v LEFT JOIN oportunidades o ON o.id = v.oportunidade_id WHERE v.id = ?");
+    $st->execute([$vendaId]);
+    $v = $st->fetch(PDO::FETCH_ASSOC);
+    $falha = fn(string $e, bool $ex = false) => ['ok' => false, 'criadas' => 0, 'erro' => $e, 'existentes' => $ex];
+    if (!$v) return $falha('Venda não encontrada.');
+    if ($v['etapa'] !== 'vendido') return $falha('Só dá pra gerar cobrança real no Asaas depois do contrato assinado.');
+    if (!asaasConfigured()) return $falha('Chave da API Asaas não configurada em Configurações.');
+    if (!$v['parcelamento_qtd_parcelas'] || !$v['parcelamento_valor_parcela'] || !$v['parcelamento_primeira_parcela_data']) {
+        return $falha('Nenhum plano de parcelamento local pra converter — gere um acima primeiro.');
+    }
+    if (($v['parcelamento_periodicidade'] ?: 'mensal') === 'semanal') {
+        return $falha('Esse plano é semanal — o Asaas só cobra com cadência mensal, essa conversão não está disponível.');
+    }
+    $customerId = asaasCriarClienteSeNecessario((string)$v['comprador_nome'], (string)$v['comprador_cpf'], (string)$v['comprador_telefone'], (string)$v['comprador_email']);
+    if (!$customerId) return $falha('Não foi possível criar/localizar o cliente no Asaas — confira os dados do comprador (nome/CPF) e a chave da API.');
+
+    $lockDir = __DIR__ . '/../storage/cache';
+    if (!is_dir($lockDir)) @mkdir($lockDir, 0775, true);
+    $lock = @fopen($lockDir . '/asaas_venda_' . $vendaId . '.lock', 'c');
+    if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
+        if ($lock) @fclose($lock);
+        return $falha('Essa cobrança já está sendo gerada (clique duplo ou outra pessoa) — aguarde e recarregue a página.');
+    }
+    try {
+        $ja = $db->prepare("SELECT COUNT(*) FROM fin_lancamentos WHERE venda_id = ? AND origem = 'asaas' AND status != 'cancelado' AND parcela_numero > 0");
+        $ja->execute([$vendaId]);
+        if ((int)$ja->fetchColumn() > 0) return $falha('Essa venda já tem a cobrança gerada no Asaas — nada foi criado de novo.');
+        $existentes = $forcar ? [] : asaasCobrancasExistentesDoCliente($customerId, $vendaId);
+        if ($existentes) {
+            $soma = array_sum(array_column($existentes, 'valor'));
+            return $falha('Esse cliente já tem ' . count($existentes) . ' cobrança(s) no Asaas (R$ ' . number_format($soma, 2, ',', '.')
+                . ') que não estão ligadas a outra venda — provavelmente já foi gerado direto no Asaas. Nada foi criado. '
+                . 'Confira em Financeiro → Asaas; se for mesmo outra cobrança, marque "gerar mesmo assim" e tente de novo.', true);
+        }
+        finCancelarParcelasPendentesVenda($vendaId);
+        $r = asaasGerarCobrancaParceladaVenda($vendaId, $customerId, (float)$v['parcelamento_valor_parcela'], (int)$v['parcelamento_qtd_parcelas'],
+            (string)$v['parcelamento_primeira_parcela_data'], "Venda #{$vendaId} — " . trim((string)$v['veiculo_marca'] . ' ' . $v['veiculo_modelo']));
+        if (!$r['ok']) return $falha('Falha ao gerar cobrança no Asaas: ' . $r['erro']);
+        return ['ok' => true, 'criadas' => (int)$r['criadas'], 'erro' => '', 'existentes' => false];
+    } finally {
+        @flock($lock, LOCK_UN);
+        @fclose($lock);
+    }
+}
+
+/**
+ * 29/11/2026, "tiver tudo assinado na venda gerar automaticamente" — quando
+ * o contrato de venda fica assinado por TODOS e o parcelamento estava só no
+ * sistema, gera a cobrança no Asaas sozinho (mesmo núcleo do botão). Nunca
+ * gera quando: o CPF já tem cobrança no Asaas sem venda (pode já ter sido
+ * gerado direto lá — fica pro humano conferir), a 1ª parcela já venceu (o
+ * Asaas não aceita vencimento no passado — alguém ajusta a data), ou não é
+ * venda mensal/assinada (listarVendasSemCobrancaAsaas()). Nesses casos o
+ * aviso e o lembrete diário continuam. Devolve o resultado ou null se nem
+ * tentou. Nunca lança.
+ */
+function asaasGerarCobrancaAutomaticaVenda(int $vendaId): ?array {
+    try {
+        if (!asaasConfigured()) return null;
+        $va = listarVendasSemCobrancaAsaas(null, $vendaId)[0] ?? null;
+        if (!$va || !empty($va['ja_tem_asaas'])) return null;
+        $st = getDB()->prepare("SELECT parcelamento_primeira_parcela_data FROM vendas WHERE id = ?");
+        $st->execute([$vendaId]);
+        $primeira = (string)$st->fetchColumn();
+        if ($primeira === '' || $primeira < date('Y-m-d')) return null;
+        $r = asaasConverterParcelamentoLocalVenda($vendaId);
+        require_once __DIR__ . '/auditoria.php';
+        {
+            auditoriaRegistrar($r['ok'] ? 'asaas_cobranca_automatica' : 'asaas_cobranca_automatica_falhou', null, 'Sistema', 'venda', $vendaId,
+                $r['ok'] ? "Contrato assinado por todos — {$r['criadas']} parcela(s) geradas no Asaas automaticamente." : $r['erro']);
+        }
+        return $r;
+    } catch (Throwable $e) {
+        return ['ok' => false, 'criadas' => 0, 'erro' => $e->getMessage(), 'existentes' => false];
+    }
+}
+
+/**
  * 29/11/2026, "sempre notificações diárias para acessar gerar cobrança
  * quando todos assinarem" — lembrete 1x por dia (cron/asaas_cobranca_lembrete.php)
  * enquanto houver venda com contrato assinado por todos e parcela ainda fora
@@ -1145,6 +1233,8 @@ function listarVendasSemCobrancaAsaas(?int $responsavelId = null, ?int $vendaId 
  */
 function lembreteDiarioVendasSemAsaas(): int {
     require_once __DIR__ . '/notificacoes.php';
+    // Tenta gerar sozinho antes (ex.: Asaas fora do ar na hora da assinatura).
+    foreach (listarVendasSemCobrancaAsaas() as $va) asaasGerarCobrancaAutomaticaVenda((int)$va['id']);
     $lista = listarVendasSemCobrancaAsaas();
     if (!$lista) return 0;
     $n = count($lista);
