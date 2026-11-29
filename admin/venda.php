@@ -435,7 +435,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($rCancel['canceladas'] > 0) {
                     $sucesso = "Parcelamento atual cancelado ({$rCancel['canceladas']} lançamento(s)) — já pode gerar outro abaixo.";
                     if ($rCancel['asaas_falhas'] > 0) {
-                        $sucesso .= " ⚠️ {$rCancel['asaas_falhas']} cobrança(s) no Asaas não confirmaram cancelamento — confira lá manualmente.";
+                        $sucesso .= " ⚠️ {$rCancel['asaas_falhas']} cobrança(s) o Asaas não deixou cancelar — continuam abertas, cancele no painel do Asaas (a administração foi avisada).";
                     }
                 } else {
                     $erro = 'Nenhum lançamento pendente pra cancelar (já pago fica intocado).';
@@ -837,6 +837,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $sucesso = $eraVendido
                     ? 'Devolução registrada — veículo liberado pra uma nova venda. Parcelas futuras ainda pendentes foram canceladas no financeiro (o que já tinha sido pago continua como receita).'
                     : 'Negociação cancelada — veículo liberado pra uma nova tentativa de venda.';
+                $rfc = $GLOBALS['venda_cancelamento_fin'] ?? null;
+                if ($rfc && $rfc['asaas_canceladas'] > 0) $sucesso .= " {$rfc['asaas_canceladas']} cobrança(s) canceladas também no Asaas.";
+                if ($rfc && $rfc['asaas_falhas'] > 0) $sucesso .= " ⚠️ {$rfc['asaas_falhas']} cobrança(s) o Asaas não deixou cancelar — continuam abertas, cancele no painel do Asaas (a administração foi avisada).";
             } elseif ($acao === 'criar_avaliacao') {
                 // Checklist de vistoria (entrega ao comprador) — só faz
                 // sentido depois do veículo vinculado (é o que dá

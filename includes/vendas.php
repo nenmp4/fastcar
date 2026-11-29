@@ -330,7 +330,7 @@ function mudarEtapaVenda(int $vendaId, string $etapaNova, ?int $responsavelId = 
         // lançamento nenhum ainda) quanto devolução pós-venda (parcelas
         // futuras já rodando) com o mesmo gatilho — ver
         // finCancelarLancamentosPendentesVenda().
-        finCancelarLancamentosPendentesVenda($vendaId);
+        $GLOBALS['venda_cancelamento_fin'] = finCancelarLancamentosPendentesVenda($vendaId);
         // 04/11/2026, "quando cancela contrato carro tem voltar para
         // estoque" — o carro podia continuar oculto do estoque (ex: migrado
         // do ZapSign "já vendido", ou ocultado na mão ao vender). Cancelar

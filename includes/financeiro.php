@@ -620,30 +620,54 @@ function finRegistrarComissaoCompraFechada(int $oportunidadeId, float $valorFina
  * o mesmo código, sem precisar diferenciar de onde veio a transição.
  */
 function finCancelarLancamentosPendentesVenda(int $vendaId): array {
+    // 29/11/2026, "cancelar venda cancelar automaticamente cobranças do
+    // Asaas": (1) pega também as ATRASADAS (antes só 'pendente' — parcela
+    // vencida continuava viva no Asaas cobrando o cliente que devolveu);
+    // (2) cobrança que o Asaas não deixou cancelar NÃO vira 'cancelado' aqui
+    // (senão o sistema mostrava cancelado e o cliente seguia recebendo
+    // boleto) — fica aberta e a administração é avisada pra cancelar lá.
+    $vazio = ['canceladas' => 0, 'asaas_canceladas' => 0, 'asaas_falhas' => 0, 'falhas' => []];
     try {
         $db = getDB();
-        $stmt = $db->prepare("SELECT id, origem, asaas_payment_id FROM fin_lancamentos WHERE venda_id = ? AND status = 'pendente'");
+        $stmt = $db->prepare("SELECT id, origem, asaas_payment_id, valor, data_vencimento FROM fin_lancamentos WHERE venda_id = ? AND status IN ('pendente', 'atrasado')");
         $stmt->execute([$vendaId]);
-        $pendentes = $stmt->fetchAll(PDO::FETCH_ASSOC);
-        if (!$pendentes) return ['canceladas' => 0, 'asaas_falhas' => 0];
+        $abertos = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        if (!$abertos) return $vazio;
 
-        $asaasFalhas = 0;
-        foreach ($pendentes as $l) {
+        $up = $db->prepare("UPDATE fin_lancamentos SET status = 'cancelado', updated_at = datetime('now','localtime') WHERE id = ? AND status IN ('pendente', 'atrasado')");
+        $canc = 0; $asaasOk = 0; $falhas = [];
+        foreach ($abertos as $l) {
             if ($l['origem'] === 'asaas' && !empty($l['asaas_payment_id'])) {
                 $r = asaasCancelarCobranca((string)$l['asaas_payment_id']);
-                if (!$r['ok']) $asaasFalhas++;
+                if (!$r['ok']) { $falhas[] = $l + ['erro' => (string)($r['erro'] ?? '')]; continue; }
+                $asaasOk++;
             }
+            $up->execute([(int)$l['id']]);
+            $canc++;
         }
-
-        $db->prepare("
-            UPDATE fin_lancamentos SET status = 'cancelado', updated_at = datetime('now','localtime')
-            WHERE venda_id = ? AND status = 'pendente'
-        ")->execute([$vendaId]);
-
-        return ['canceladas' => count($pendentes), 'asaas_falhas' => $asaasFalhas];
+        if ($falhas) {
+            try {
+                require_once __DIR__ . '/notificacoes.php';
+                $titulo = '⚠️ Cancelar no Asaas — venda #' . $vendaId;
+                $msg = 'As parcelas da venda foram canceladas, mas ' . count($falhas) . ' cobrança(s) não foram canceladas no Asaas (R$ '
+                    . number_format(array_sum(array_column($falhas, 'valor')), 2, ',', '.') . '). O cliente ainda pode receber boleto — cancele no painel do Asaas: '
+                    . implode(', ', array_column($falhas, 'asaas_payment_id')) . '. Erro: ' . ($falhas[0]['erro'] ?: 'sem resposta');
+                foreach ($db->query("SELECT id, perfil FROM usuarios WHERE perfil IN ('super_admin', 'financeiro') AND COALESCE(bloqueado, 0) = 0") as $u) {
+                    criarNotificacao((int)$u['id'], 'asaas_cancelar_falhou', $titulo, $msg,
+                        $u['perfil'] === 'super_admin' ? '/admin/venda.php?id=' . $vendaId . '#parcelamento' : '/admin/financeiro-lancamentos.php?origem=asaas');
+                }
+                enviarAvisoInternoWhatsapp(null, "⚠️ *{$titulo}*\n{$msg}");
+            } catch (Throwable $e) {}
+        }
+        require_once __DIR__ . '/auditoria.php';
+        if ($asaasOk || $falhas) {
+            auditoriaRegistrar('asaas_cobrancas_canceladas', null, 'Sistema', 'venda', $vendaId,
+                "Cancelamento das parcelas da venda: {$asaasOk} cobrança(s) cancelada(s) no Asaas" . ($falhas ? ', ' . count($falhas) . ' falharam (cancelar manualmente no Asaas)' : '') . '.');
+        }
+        return ['canceladas' => $canc, 'asaas_canceladas' => $asaasOk, 'asaas_falhas' => count($falhas), 'falhas' => $falhas];
     } catch (Throwable $e) {
         // best-effort — nunca pode travar a transição de etapa da venda
-        return ['canceladas' => 0, 'asaas_falhas' => 0];
+        return $vazio;
     }
 }
 
