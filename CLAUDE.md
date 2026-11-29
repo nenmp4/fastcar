@@ -6290,6 +6290,7 @@ segue no schema sem uso novo, não removida sem ganho real),
   espelhar o mesmo padrão já usado pra `clientes.php`/`cliente_detalhe.php`
   (18/09/2026, "financeiro tem ter acesso ao clientes" — acesso só-leitura,
   todo POST bloqueado pro perfil).
+- **Card "🚗 Carros comprados (últimos 3 meses)" no dashboard financeiro** (29/11/2026, "coloca card carros comprados últimos 3 meses") — `admin/financeiro.php`, ao lado do card do período: mesma query/referência de data do card "Carros comprados" (contrato assinado, senão data da compra; fora `sem_compra` e duplicados), janela fixa de hoje −3 meses até hoje, independente do filtro de mês/30/60/90. Clicar abre a Frota com `?de=&ate=`. Testado via HTTP em banco isolado (compras de 10 e 60 dias contam, a de 200 dias não).
 - **WhatsApp Cloud API (Meta oficial) — canal principal, Fase 1** (25/09/2026,
   "os dois vamos usar api oficial") — depois dos DOIS números Z-API
   (principal e fallback) serem bloqueados de novo no mesmo incidente (ver

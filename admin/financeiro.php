@@ -220,6 +220,14 @@ $stmtCarrosComprados = $db->prepare("
 $stmtCarrosComprados->execute([$inicioMes, $fimMes]);
 $carrosComprados = $stmtCarrosComprados->fetch(PDO::FETCH_ASSOC) ?: ['qtd' => 0, 'total' => 0];
 
+// 29/11/2026, "coloca card carros comprados últimos 3 meses" — mesma query e
+// mesma referência de data (contrato assinado), janela fixa de 3 meses até
+// hoje, independente do período escolhido no filtro da tela.
+$inicio3m = date('Y-m-d', strtotime('-3 months'));
+$hoje3m = date('Y-m-d');
+$stmtCarrosComprados->execute([$inicio3m, $hoje3m]);
+$carrosComprados3m = $stmtCarrosComprados->fetch(PDO::FETCH_ASSOC) ?: ['qtd' => 0, 'total' => 0];
+
 $stmtCarrosVendidos = $db->prepare("
     SELECT COUNT(*) AS qtd, COALESCE(SUM(v.preco_venda),0) AS total
     FROM vendas v
@@ -339,6 +347,11 @@ $carrosVendidos = $stmtCarrosVendidos->fetch(PDO::FETCH_ASSOC) ?: ['qtd' => 0, '
     <div style="font-size:.8rem;color:var(--muted);font-weight:600">🚗 Carros comprados <?= $fPeriodo ? "(últimos {$fPeriodo} dias)" : 'este mês' ?></div>
     <div style="font-size:1.6rem;font-weight:800;color:#16a34a"><?= (int)$carrosComprados['qtd'] ?></div>
     <div style="font-size:.7rem;color:var(--muted)">R$ <?= number_format((float)$carrosComprados['total'], 2, ',', '.') ?> — valor baseado no contrato assinado</div>
+  </a>
+  <a class="card" href="/admin/veiculos.php?de=<?= e($inicio3m) ?>&ate=<?= e($hoje3m) ?>" style="display:block;color:inherit;text-decoration:none;border-top:4px solid #15803d">
+    <div style="font-size:.8rem;color:var(--muted);font-weight:600">🚗 Carros comprados (últimos 3 meses)</div>
+    <div style="font-size:1.6rem;font-weight:800;color:#15803d"><?= (int)$carrosComprados3m['qtd'] ?></div>
+    <div style="font-size:.7rem;color:var(--muted)">R$ <?= number_format((float)$carrosComprados3m['total'], 2, ',', '.') ?> — de <?= date('d/m/Y', strtotime($inicio3m)) ?> até hoje</div>
   </a>
   <a class="card" href="/admin/vendas.php?etapa=vendido&de=<?= e($inicioMes) ?>&ate=<?= e($fimMes) ?>" style="display:block;color:inherit;text-decoration:none;border-top:4px solid #ea580c">
     <div style="font-size:.8rem;color:var(--muted);font-weight:600">🚙 Carros vendidos <?= $fPeriodo ? "(últimos {$fPeriodo} dias)" : 'este mês' ?></div>
