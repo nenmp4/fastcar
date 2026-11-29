@@ -476,7 +476,8 @@ function notificarVendaSemCobrancaAsaas(int $vendaId): void {
         $comprador = $v['comprador_nome'] ?: 'comprador';
         $titulo = '💳 Gerar cobrança no Asaas — venda #' . $vendaId;
         $msg = "Contrato assinado por {$comprador} ({$veiculo}). As " . (int)$v['qtd'] . ' parcela(s) de R$ '
-            . number_format((float)$v['total'], 2, ',', '.') . ' estão só no sistema — o cliente não recebe boleto até gerar no Asaas.';
+            . number_format((float)$v['total'], 2, ',', '.') . ' estão só no sistema — o cliente não recebe boleto até gerar no Asaas.'
+            . (!empty($v['ja_tem_asaas']) ? ' ⚠️ Esse CPF já tem cobrança no Asaas — confira antes, pode já ter sido gerado direto lá (não gerar 2x).' : '');
 
         $us = $db->query("SELECT id, perfil FROM usuarios WHERE perfil IN ('super_admin', 'financeiro') AND COALESCE(bloqueado, 0) = 0")->fetchAll(PDO::FETCH_ASSOC);
         foreach ($us as $u) {

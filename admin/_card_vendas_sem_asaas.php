@@ -21,7 +21,7 @@ if ($vendasSemAsaas): $podeAbrirVenda = podeAcessarVendas(); ?>
     <?php foreach ($vendasSemAsaas as $va): $atrasada = $va['prox_venc'] && $va['prox_venc'] < date('Y-m-d'); ?>
       <tr>
         <td>#<?= (int)$va['id'] ?><?= $va['data_venda'] ? '<br><small>assinada ' . date('d/m/Y', strtotime($va['data_venda'])) . '</small>' : '' ?></td>
-        <td><?= e($va['comprador_nome'] ?: '—') ?></td>
+        <td><?= e($va['comprador_nome'] ?: '—') ?><?= !empty($va['ja_tem_asaas']) ? '<br><span class="badge badge-aviso" title="Esse CPF já tem cobrança no Asaas que não é de outra venda — confira antes, pode já ter sido gerado direto no Asaas">⚠️ já tem cobrança no Asaas — conferir</span>' : '' ?></td>
         <td><?= e(trim(($va['veiculo_marca'] ?? '') . ' ' . ($va['veiculo_modelo'] ?? '')) ?: '—') ?><?= $va['veiculo_placa'] ? '<br><small>' . e($va['veiculo_placa']) . '</small>' : '' ?></td>
         <td><?= (int)$va['qtd'] ?> · R$ <?= number_format((float)$va['total'], 2, ',', '.') ?></td>
         <td><?= $va['prox_venc'] ? date('d/m/Y', strtotime($va['prox_venc'])) : '—' ?><?= $atrasada ? '<br><span class="badge badge-atraso">⚠️ já venceu</span>' : '' ?></td>

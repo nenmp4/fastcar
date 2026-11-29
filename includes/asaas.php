@@ -340,16 +340,33 @@ function asaasProcessarWebhook(array $payload): array {
  */
 function asaasCriarClienteSeNecessario(string $nome, string $cpfCnpj, string $telefone, string $email): ?string {
     $db = getDB();
-    if ($cpfCnpj) {
-        $stmt = $db->prepare("SELECT asaas_id FROM fin_asaas_clientes WHERE cpf_cnpj = ?");
-        $stmt->execute([$cpfCnpj]);
+    // 29/11/2026, "clientes que já gerou no Asaas não duplicar" — compara só
+    // os dígitos (CPF com ou sem ponto/traço é o mesmo cliente) e, antes de
+    // criar, pergunta ao próprio Asaas se o CPF já existe lá (cliente criado
+    // direto no painel e ainda não importado). Só cria se não achar nada.
+    $digitos = preg_replace('/\D/', '', $cpfCnpj);
+    if ($digitos !== '') {
+        $stmt = $db->prepare("SELECT asaas_id FROM fin_asaas_clientes
+            WHERE REPLACE(REPLACE(REPLACE(REPLACE(cpf_cnpj, '.', ''), '-', ''), '/', ''), ' ', '') = ? ORDER BY id LIMIT 1");
+        $stmt->execute([$digitos]);
         $existente = $stmt->fetchColumn();
         if ($existente) return (string)$existente;
+
+        $busca = asaasRequest('GET', '/customers?cpfCnpj=' . rawurlencode($digitos));
+        foreach (($busca['ok'] ? ($busca['dados']['data'] ?? []) : []) as $c) {
+            if (!empty($c['deleted']) || empty($c['id'])) continue;
+            $db->prepare("
+                INSERT INTO fin_asaas_clientes (asaas_id, nome, cpf_cnpj, email, telefone)
+                VALUES (?,?,?,?,?)
+                ON CONFLICT(asaas_id) DO NOTHING
+            ")->execute([(string)$c['id'], (string)($c['name'] ?? $nome), $digitos, (string)($c['email'] ?? $email), (string)($c['mobilePhone'] ?? $telefone)]);
+            return (string)$c['id'];
+        }
     }
 
     $body = array_filter([
         'name' => $nome,
-        'cpfCnpj' => $cpfCnpj ?: null,
+        'cpfCnpj' => $digitos ?: null,
         'mobilePhone' => $telefone ?: null,
         'email' => $email ?: null,
     ]);
@@ -361,9 +378,40 @@ function asaasCriarClienteSeNecessario(string $nome, string $cpfCnpj, string $te
         INSERT INTO fin_asaas_clientes (asaas_id, nome, cpf_cnpj, email, telefone)
         VALUES (?,?,?,?,?)
         ON CONFLICT(asaas_id) DO UPDATE SET nome=excluded.nome
-    ")->execute([$asaasId, $nome, $cpfCnpj, $email, $telefone]);
+    ")->execute([$asaasId, $nome, $digitos, $email, $telefone]);
 
     return $asaasId;
+}
+
+/**
+ * 29/11/2026, "clientes que já gerou no Asaas não duplicar" — cobranças que
+ * esse cliente JÁ tem no Asaas e que não são de outra venda do sistema
+ * (Ingrid gerou direto no painel, ou o vínculo automático ainda não rodou).
+ * Cobrança já ligada a QUALQUER venda do sistema (esta inclusive) não conta —
+ * a desta venda é barrada antes, com mensagem própria.
+ * Antes de criar o parcelamento, se houver alguma, a tela para e pede
+ * conferência. Pergunta ao Asaas; se a consulta falhar, usa o que já foi
+ * importado. Ignora cobrança apagada, estornada ou de outra venda.
+ */
+function asaasCobrancasExistentesDoCliente(string $asaasCustomerId, int $vendaId): array {
+    $db = getDB();
+    $deOutraVenda = $db->prepare("SELECT 1 FROM fin_lancamentos WHERE asaas_payment_id = ? AND venda_id IS NOT NULL LIMIT 1");
+    $ativos = ['PENDING', 'OVERDUE', 'RECEIVED', 'CONFIRMED', 'RECEIVED_IN_CASH', 'AWAITING_RISK_ANALYSIS'];
+    $achadas = [];
+    $r = asaasRequest('GET', '/payments?customer=' . rawurlencode($asaasCustomerId) . '&limit=100');
+    if ($r['ok']) {
+        foreach ($r['dados']['data'] ?? [] as $p) {
+            if (!empty($p['deleted']) || !in_array((string)($p['status'] ?? ''), $ativos, true)) continue;
+            $deOutraVenda->execute([(string)($p['id'] ?? '')]);
+            if ($deOutraVenda->fetchColumn()) continue;
+            $achadas[] = ['id' => (string)($p['id'] ?? ''), 'valor' => (float)($p['value'] ?? 0), 'vencimento' => (string)($p['dueDate'] ?? '')];
+        }
+        return $achadas;
+    }
+    $st = $db->prepare("SELECT asaas_payment_id AS id, valor, data_vencimento AS vencimento FROM fin_lancamentos
+        WHERE asaas_customer_id = ? AND origem = 'asaas' AND status != 'cancelado' AND venda_id IS NULL");
+    $st->execute([$asaasCustomerId]);
+    return $st->fetchAll(PDO::FETCH_ASSOC);
 }
 
 /**

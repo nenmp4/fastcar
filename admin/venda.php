@@ -418,6 +418,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     if (!$asaasCustomerId) {
                         $erro = 'Não foi possível criar/localizar o cliente no Asaas — confira os dados do comprador (nome/CPF) e a chave da API.';
                     } else {
+                        // 29/11/2026, "clientes que já gerou no Asaas não
+                        // duplicar": (1) trava por venda contra clique duplo /
+                        // 2 pessoas ao mesmo tempo; (2) se o cliente já tem
+                        // cobrança no Asaas que não é de outra venda (gerada
+                        // direto no painel), para e pede conferência —
+                        // "gerar mesmo assim" só com a caixa marcada.
+                        $lockDir = __DIR__ . '/../storage/cache';
+                        if (!is_dir($lockDir)) @mkdir($lockDir, 0775, true);
+                        $lockAsaas = @fopen($lockDir . '/asaas_venda_' . $id . '.lock', 'c');
+                        $existentes = ($_POST['forcar_asaas'] ?? '') === '1' ? [] : asaasCobrancasExistentesDoCliente($asaasCustomerId, $id);
+                        $jaTemDestaVenda = $db->prepare("SELECT COUNT(*) FROM fin_lancamentos WHERE venda_id = ? AND origem = 'asaas' AND status != 'cancelado' AND parcela_numero > 0");
+                        $jaTemDestaVenda->execute([$id]);
+                        if (!$lockAsaas || !flock($lockAsaas, LOCK_EX | LOCK_NB)) {
+                            $erro = 'Essa cobrança já está sendo gerada (clique duplo ou outra pessoa) — aguarde e recarregue a página.';
+                        } elseif ((int)$jaTemDestaVenda->fetchColumn() > 0) {
+                            $erro = 'Essa venda já tem a cobrança gerada no Asaas — nada foi criado de novo.';
+                        } elseif ($existentes) {
+                            $somaEx = array_sum(array_column($existentes, 'valor'));
+                            $erro = 'Esse cliente já tem ' . count($existentes) . ' cobrança(s) no Asaas (R$ ' . number_format($somaEx, 2, ',', '.')
+                                . ') que não estão ligadas a outra venda — provavelmente já foi gerado direto no Asaas. Nada foi criado. '
+                                . 'Confira em Financeiro → Asaas; se for mesmo outra cobrança, marque "gerar mesmo assim" e tente de novo.';
+                            $avisoAsaasExistente = true;
+                        } else {
                         finCancelarParcelasPendentesVenda($id);
                         $r = asaasGerarCobrancaParceladaVenda(
                             $id, $asaasCustomerId, (float)$v['parcelamento_valor_parcela'], (int)$v['parcelamento_qtd_parcelas'],
@@ -428,6 +451,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         } else {
                             $erro = 'Falha ao gerar cobrança no Asaas: ' . $r['erro'];
                         }
+                        }
+                        if ($lockAsaas) { @flock($lockAsaas, LOCK_UN); @fclose($lockAsaas); }
                     }
                 }
             } elseif ($acao === 'cancelar_parcelamento') {
@@ -2064,6 +2089,10 @@ function adicionarParteEntrada() {
             <form method="post" onsubmit="return confirmarAcao(this, 'Gerar cobrança real no Asaas? Isso cancela as parcelas locais ainda pendentes e recria as mesmas como cobrança de verdade (boleto/Pix/cartão) no Asaas. A entrada continua local, intocada.')">
                 <?= csrfField() ?>
                 <input type="hidden" name="acao" value="gerar_asaas_pos_assinatura">
+                <?php if (!empty($avisoAsaasExistente)): ?>
+                    <label style="display:flex;gap:8px;align-items:flex-start;margin:8px 0"><input type="checkbox" name="forcar_asaas" value="1" style="width:auto;min-width:22px;min-height:22px">
+                        <span>Conferi no Asaas: as cobranças que já existem são de outra coisa — <b>gerar mesmo assim</b>.</span></label>
+                <?php endif; ?>
                 <button type="submit">💳 Gerar cobrança real no Asaas</button>
             </form>
         <?php endif; ?>

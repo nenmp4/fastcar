@@ -1110,7 +1110,16 @@ function listarVendasSemCobrancaAsaas(?int $responsavelId = null, ?int $vendaId 
     if ($vendaId !== null) { $where[] = 'v.id = ?'; $params[] = $vendaId; }
     $st = getDB()->prepare("
         SELECT v.id, v.comprador_nome, v.data_venda, o.veiculo_marca, o.veiculo_modelo, o.veiculo_placa,
-               COUNT(l.id) AS qtd, COALESCE(SUM(l.valor), 0) AS total, MIN(l.data_vencimento) AS prox_venc
+               COUNT(l.id) AS qtd, COALESCE(SUM(l.valor), 0) AS total, MIN(l.data_vencimento) AS prox_venc,
+               -- 29/11/2026 (não duplicar): cliente (mesmo CPF) já tem cobrança
+               -- importada do Asaas que não é de outra venda → conferir, não gerar.
+               EXISTS (
+                   SELECT 1 FROM fin_lancamentos la JOIN fin_asaas_clientes ac ON ac.asaas_id = la.asaas_customer_id
+                   WHERE la.origem = 'asaas' AND la.status != 'cancelado' AND (la.venda_id IS NULL OR la.venda_id = v.id)
+                     AND REPLACE(REPLACE(REPLACE(COALESCE(v.comprador_cpf, ''), '.', ''), '-', ''), '/', '') != ''
+                     AND REPLACE(REPLACE(REPLACE(REPLACE(ac.cpf_cnpj, '.', ''), '-', ''), '/', ''), ' ', '')
+                         = REPLACE(REPLACE(REPLACE(REPLACE(v.comprador_cpf, '.', ''), '-', ''), '/', ''), ' ', '')
+               ) AS ja_tem_asaas
         FROM vendas v
         JOIN fin_lancamentos l ON l.venda_id = v.id AND l.parcela_numero > 0
              AND COALESCE(l.origem, '') != 'asaas' AND l.status IN ('pendente', 'atrasado')
