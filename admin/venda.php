@@ -1998,7 +1998,7 @@ function adicionarParteEntrada() {
 </div>
 
 <?php if (!$ehLocacao): // aluguel é lançado manualmente no Financeiro ?>
-<div class="card" data-aba="💳 Financeiro">
+<div class="card" id="parcelamento" data-aba="💳 Financeiro">
     <h3>💳 Financeiro — plano de parcelamento</h3>
     <p><small>Fastcar vende o veículo financiado pro comprador — entrada + parcelas. Gera 1x só; depois disso os
        lançamentos são acompanhados em <a href="/admin/financeiro.php">Financeiro</a>.</small></p>
