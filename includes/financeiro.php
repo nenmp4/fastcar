@@ -1104,7 +1104,10 @@ function finGerarDespesasFixasDoMes(): array {
  * notificarVendaSemCobrancaAsaas(). $responsavelId = só a carteira dele.
  */
 function listarVendasSemCobrancaAsaas(?int $responsavelId = null, ?int $vendaId = null): array {
-    $where = ["v.etapa = 'vendido'", "COALESCE(v.tipo_contrato, 'venda') != 'locacao'", "COALESCE(v.parcelamento_periodicidade, 'mensal') != 'semanal'"];
+    // Só quando TODOS assinaram: contrato de venda com status 'assinado' (a
+    // ZapSign só fecha o status quando o último signatário assina).
+    $where = ["v.etapa = 'vendido'", "COALESCE(v.tipo_contrato, 'venda') != 'locacao'", "COALESCE(v.parcelamento_periodicidade, 'mensal') != 'semanal'",
+        "EXISTS (SELECT 1 FROM contratos cs WHERE cs.venda_id = v.id AND cs.tipo = 'venda' AND cs.status = 'assinado')"];
     $params = [];
     if ($responsavelId !== null) { $where[] = 'v.responsavel_id = ?'; $params[] = $responsavelId; }
     if ($vendaId !== null) { $where[] = 'v.id = ?'; $params[] = $vendaId; }
@@ -1130,4 +1133,36 @@ function listarVendasSemCobrancaAsaas(?int $responsavelId = null, ?int $vendaId 
     ");
     $st->execute($params);
     return $st->fetchAll(PDO::FETCH_ASSOC);
+}
+
+/**
+ * 29/11/2026, "sempre notificações diárias para acessar gerar cobrança
+ * quando todos assinarem" — lembrete 1x por dia (cron/asaas_cobranca_lembrete.php)
+ * enquanto houver venda com contrato assinado por todos e parcela ainda fora
+ * do Asaas: sino de todo super_admin e perfil financeiro + WhatsApp interno
+ * (números de notificação de Configurações) com a lista. Sem pendência, não
+ * manda nada. Devolve quantas vendas estavam pendentes.
+ */
+function lembreteDiarioVendasSemAsaas(): int {
+    require_once __DIR__ . '/notificacoes.php';
+    $lista = listarVendasSemCobrancaAsaas();
+    if (!$lista) return 0;
+    $n = count($lista);
+    $titulo = "💳 {$n} venda(s) assinada(s) esperando cobrança no Asaas";
+    $linhas = [];
+    foreach (array_slice($lista, 0, 15) as $va) {
+        $veic = trim(($va['veiculo_marca'] ?? '') . ' ' . ($va['veiculo_modelo'] ?? '')) ?: 'veículo';
+        $linhas[] = "• #{$va['id']} " . ($va['comprador_nome'] ?: 'comprador') . " — {$veic} — " . (int)$va['qtd'] . ' parcela(s)'
+            . (!empty($va['ja_tem_asaas']) ? ' ⚠️ já tem cobrança no Asaas, conferir' : '');
+    }
+    if ($n > 15) $linhas[] = '• … e mais ' . ($n - 15);
+    $msg = 'Contrato assinado por todos, mas o cliente ainda não recebe boleto. Abra cada venda e clique em "Gerar cobrança real no Asaas".';
+    $db = getDB();
+    foreach ($db->query("SELECT id, perfil FROM usuarios WHERE perfil IN ('super_admin', 'financeiro') AND COALESCE(bloqueado, 0) = 0") as $u) {
+        $url = $u['perfil'] === 'super_admin' ? '/admin/vendas.php' : '/admin/financeiro.php';
+        criarNotificacao((int)$u['id'], 'venda_sem_asaas', $titulo, $msg . ' ' . implode(' ', array_map(fn($l) => trim($l, '• '), array_slice($linhas, 0, 5))), $url);
+    }
+    $base = function_exists('appBaseUrl') ? appBaseUrl() : 'https://sistema.fastcar.solutions';
+    enviarAvisoInternoWhatsapp(null, "💳 *{$titulo}*\n{$msg}\n" . implode("\n", $linhas) . "\nLista: {$base}/admin/financeiro.php");
+    return $n;
 }

@@ -455,6 +455,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         if ($lockAsaas) { @flock($lockAsaas, LOCK_UN); @fclose($lockAsaas); }
                     }
                 }
+            } elseif ($acao === 'sincronizar_parcelas_asaas') {
+                // 29/11/2026, "sincronizar as parcelas" — puxa na hora o status
+                // (pago/atrasado) das parcelas desta venda no Asaas; o cron
+                // faz o mesmo sozinho a cada 30 min. Só leitura do Asaas.
+                $rs = asaasSincronizarPendentes(100, (int)$id);
+                if ($rs['ok']) $sucesso = "Parcelas sincronizadas com o Asaas — {$rs['atualizados']} conferida(s).";
+                else $erro = $rs['erro'];
             } elseif ($acao === 'cancelar_parcelamento') {
                 // 02/10/2026, achado real: "contrato foi gerado mas não
                 // assinado, precisa fazer alteração no parcelamento de 36
@@ -2074,6 +2081,14 @@ function adicionarParteEntrada() {
             <input type="hidden" name="acao" value="cancelar_parcelamento">
             <button type="submit" class="chip-acao perigo">🚫 Cancelar parcelamento atual (pra gerar outro)</button>
         </form>
+        <?php if (asaasConfigured() && array_filter($lancamentosAtivosVenda, fn($l) => $l['origem'] === 'asaas')): ?>
+            <form method="post" style="margin-top:10px">
+                <?= csrfField() ?>
+                <input type="hidden" name="acao" value="sincronizar_parcelas_asaas">
+                <button type="submit" class="chip-acao">🔄 Sincronizar parcelas com o Asaas</button>
+                <small style="display:block;margin-top:4px">Puxa agora quais parcelas já foram pagas no Asaas (o sistema também faz isso sozinho a cada 30 min).</small>
+            </form>
+        <?php endif; ?>
         <?php if ($v['etapa'] === 'vendido' && asaasConfigured() && $temParcelaLocalParaConverter && $planoPeriodicidade === 'semanal'): ?>
             <p style="margin-top:14px">
                 <small>⚠️ Esse plano é semanal — o Asaas só sabe cobrar com cadência mensal

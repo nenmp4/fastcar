@@ -273,15 +273,19 @@ function asaasImportarCobrancas(): array {
  * (mais barato que reimportar tudo de novo quando só um punhado ainda está
  * em aberto).
  */
-function asaasSincronizarPendentes(int $limite = 50): array {
+function asaasSincronizarPendentes(int $limite = 50, ?int $vendaId = null): array {
     if (!asaasConfigured()) return ['ok' => false, 'erro' => 'Chave da API Asaas não configurada.'];
 
     $db = getDB();
-    $pendentes = $db->query("
+    // 29/11/2026, "sincronizar as parcelas" — $vendaId: só as parcelas dessa
+    // venda (botão "🔄 Sincronizar parcelas" em admin/venda.php), na hora.
+    $stP = $db->prepare("
         SELECT id, asaas_payment_id FROM fin_lancamentos
         WHERE origem='asaas' AND status IN ('pendente','atrasado') AND asaas_payment_id IS NOT NULL
-        LIMIT {$limite}
-    ")->fetchAll(PDO::FETCH_ASSOC);
+          AND (? IS NULL OR venda_id = ?)
+        LIMIT " . (int)$limite);
+    $stP->execute([$vendaId, $vendaId]);
+    $pendentes = $stP->fetchAll(PDO::FETCH_ASSOC);
 
     $atualizados = 0;
     foreach ($pendentes as $l) {

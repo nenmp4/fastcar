@@ -39,6 +39,7 @@ CRON_LINES=$(cat <<EOF
 */10 * * * * $PHP_BIN $BASE_DIR/cron/leads_crm_preenchido_fim_turno.php >> $BASE_DIR/storage/logs/leads_crm_preenchido_fim_turno.log 2>&1 $MARK
 */10 * * * * $PHP_BIN $BASE_DIR/cron/vendas_negociacao_fim_turno.php >> $BASE_DIR/storage/logs/vendas_negociacao_fim_turno.log 2>&1 $MARK
 47 8 * * * $PHP_BIN $BASE_DIR/cron/frota_prazo_aviso.php >> $BASE_DIR/storage/logs/frota_prazo_aviso.log 2>&1 $MARK
+23 9 * * 1-6 $PHP_BIN $BASE_DIR/cron/asaas_cobranca_lembrete.php >> $BASE_DIR/storage/logs/asaas_cobranca_lembrete.log 2>&1 $MARK
 */10 * * * * $PHP_BIN $BASE_DIR/cron/lembrete_visitas.php >> $BASE_DIR/storage/logs/lembrete_visitas.log 2>&1 $MARK
 */10 * * * * $PHP_BIN $BASE_DIR/cron/cobranca_auto.php >> $BASE_DIR/storage/logs/cobranca_auto_cron.log 2>&1 $MARK
 30 19 * * * $PHP_BIN $BASE_DIR/cron/resumo_produtividade.php >> $BASE_DIR/storage/logs/resumo_produtividade.log 2>&1 $MARK
