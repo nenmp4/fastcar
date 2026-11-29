@@ -191,6 +191,14 @@ const RL_PENDENCIAS = [
     'contrato_compra' => '⚠️ Contrato da venda é de compra',
     'sem_contrato_venda' => '📄 Vendido sem contrato de venda',
 ];
+// 29/11/2026, "quais carros — leve para lucro por carro": janela de COMPRA
+// (vinda do card "Carros comprados (últimos 3 meses)" do Financeiro). Mesma
+// referência de data e mesmos filtros do card: contrato de compra assinado,
+// senão data da compra; fora cadastro manual (sem_compra).
+$rlData = fn(string $k) => preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_GET[$k] ?? '')) ? $_GET[$k] : '';
+$compraDe = $rlData('compra_de');
+$compraAte = $rlData('compra_ate');
+if ($compraDe === '' || $compraAte === '') { $compraDe = $compraAte = ''; }
 $pend = array_key_exists($_GET['pend'] ?? '', RL_PENDENCIAS) ? $_GET['pend'] : '';
 $ordem = in_array($_GET['ordem'] ?? '', ['data', 'lucro_maior', 'lucro_menor', 'custo_maior', 'venda_maior'], true) ? $_GET['ordem'] : 'data';
 
@@ -201,6 +209,11 @@ if ($filtro === 'estoque') $where[] = 'v.id IS NULL';
 if ($mes !== '') {
     $where[] = "substr(COALESCE(v.data_venda, o.data_compra), 1, 7) = ?";
     $params[] = $mes;
+}
+if ($compraDe !== '') {
+    $where[] = "COALESCE(o.sem_compra, 0) = 0";
+    $where[] = "date(COALESCE((SELECT MAX(ca.assinado_em) FROM contratos ca WHERE ca.oportunidade_id = o.id AND ca.tipo = 'compra' AND ca.assinado_em IS NOT NULL), o.data_compra, o.updated_at)) BETWEEN ? AND ?";
+    array_push($params, $compraDe, $compraAte);
 }
 if ($busca !== '') {
     $buscaPlaca = strtoupper(preg_replace('/[^A-Z0-9]/i', '', $busca));
@@ -420,6 +433,7 @@ function rlCondicaoTxt(array $l): string {
 
 $mesesNome = ['01'=>'janeiro','02'=>'fevereiro','03'=>'março','04'=>'abril','05'=>'maio','06'=>'junho','07'=>'julho','08'=>'agosto','09'=>'setembro','10'=>'outubro','11'=>'novembro','12'=>'dezembro'];
 $rotuloPeriodo = $mes !== '' ? ucfirst($mesesNome[substr($mes, 5, 2)] ?? '') . '/' . substr($mes, 0, 4) : 'Todo o período';
+if ($compraDe !== '') $rotuloPeriodo = 'comprados de ' . date('d/m/Y', strtotime($compraDe)) . ' a ' . date('d/m/Y', strtotime($compraAte)) . ($mes !== '' ? ' · ' . $rotuloPeriodo : '');
 
 // 05/11/2026, "preciso gerar PDF com clientes antigos sem contrato" —
 // lista pra cobrar o contrato: (1) compras sem contrato de compra assinado
@@ -801,6 +815,7 @@ form.rl-selo-form button { margin: 0; font: inherit; }
 <main>
 <?php
 $baseQ = ['filtro' => $filtro, 'q' => $busca, 'mes' => $mes, 'ordem' => $ordem];
+if ($compraDe !== '') $baseQ += ['compra_de' => $compraDe, 'compra_ate' => $compraAte];
 $lnk = fn(array $extra) => '?' . e(http_build_query(array_merge($baseQ, $extra)));
 $custoTotal = $tot['pago'] + $tot['quitacao'] + $tot['comissao'];
 $margemTot = $tot['venda_completa'] > 0 ? $tot['lucro'] / $tot['venda_completa'] * 100 : null;
@@ -814,6 +829,10 @@ $pctRecebido = $tot['venda'] > 0 ? min(100, $tot['recebido'] / $tot['venda'] * 1
         Venda sem entrada/parcelas e sem contrato de venda — ou com contrato que é a compra do carro — aparece como <b>dados incompletos</b> e fica fora do total. Locação fica de fora.</p>
     </details>
 </div>
+<?php if ($compraDe !== ''): ?>
+    <p class="card" style="margin:0 0 12px">🚗 Mostrando os carros <b>comprados de <?= e(date('d/m/Y', strtotime($compraDe))) ?> a <?= e(date('d/m/Y', strtotime($compraAte))) ?></b> (data do contrato de compra assinado) — vendidos e ainda em estoque.
+        <a href="?<?= e(http_build_query(['filtro' => $filtro, 'q' => $busca, 'mes' => $mes, 'ordem' => $ordem])) ?>">Ver todos os períodos</a></p>
+<?php endif; ?>
 <?php if ($erro): ?><div class="alerta-erro"><?= e($erro) ?></div><?php endif; ?>
 <?php if ($sucesso): ?><div class="alerta-sucesso"><?= e($sucesso) ?></div><?php endif; ?>
 
@@ -864,9 +883,10 @@ $pctRecebido = $tot['venda'] > 0 ? min(100, $tot['recebido'] / $tot['venda'] * 1
             </select>
         </div>
         <?php if ($pend !== ''): ?><input type="hidden" name="pend" value="<?= e($pend) ?>"><?php endif; ?>
+        <?php if ($compraDe !== ''): ?><input type="hidden" name="compra_de" value="<?= e($compraDe) ?>"><input type="hidden" name="compra_ate" value="<?= e($compraAte) ?>"><?php endif; ?>
         <div class="rl-acao"><button type="submit" class="btn-primary">🔎 Filtrar</button></div>
         <?php if ($mes !== ''): ?><div class="rl-acao"><a class="btn rl-contorno" href="?<?= e(http_build_query(['filtro' => $filtro, 'q' => $busca, 'pend' => $pend, 'ordem' => $ordem])) ?>">Limpar mês</a></div><?php endif; ?>
-        <div class="rl-acao rl-dir"><a class="btn rl-contorno" target="_blank" href="?<?= e(http_build_query(['filtro' => $filtro, 'q' => $busca, 'mes' => $mes, 'pend' => $pend, 'ordem' => $ordem, 'pdf' => 1])) ?>">📄 Gerar PDF</a></div>
+        <div class="rl-acao rl-dir"><a class="btn rl-contorno" target="_blank" href="?<?= e(http_build_query($baseQ + ['pend' => $pend, 'pdf' => 1])) ?>">📄 Gerar PDF</a></div>
     </form>
 </div>
 

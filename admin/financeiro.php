@@ -348,10 +348,10 @@ $carrosVendidos = $stmtCarrosVendidos->fetch(PDO::FETCH_ASSOC) ?: ['qtd' => 0, '
     <div style="font-size:1.6rem;font-weight:800;color:#16a34a"><?= (int)$carrosComprados['qtd'] ?></div>
     <div style="font-size:.7rem;color:var(--muted)">R$ <?= number_format((float)$carrosComprados['total'], 2, ',', '.') ?> — valor baseado no contrato assinado</div>
   </a>
-  <a class="card" href="/admin/veiculos.php?de=<?= e($inicio3m) ?>&ate=<?= e($hoje3m) ?>" style="display:block;color:inherit;text-decoration:none;border-top:4px solid #15803d">
+  <a class="card" href="/admin/relatorio_lucro_veiculos.php?filtro=todos&compra_de=<?= e($inicio3m) ?>&compra_ate=<?= e($hoje3m) ?>" title="Ver esses carros no relatório de lucro por carro" style="display:block;color:inherit;text-decoration:none;border-top:4px solid #15803d">
     <div style="font-size:.8rem;color:var(--muted);font-weight:600">🚗 Carros comprados (últimos 3 meses)</div>
     <div style="font-size:1.6rem;font-weight:800;color:#15803d"><?= (int)$carrosComprados3m['qtd'] ?></div>
-    <div style="font-size:.7rem;color:var(--muted)">R$ <?= number_format((float)$carrosComprados3m['total'], 2, ',', '.') ?> — de <?= date('d/m/Y', strtotime($inicio3m)) ?> até hoje</div>
+    <div style="font-size:.7rem;color:var(--muted)">R$ <?= number_format((float)$carrosComprados3m['total'], 2, ',', '.') ?> — de <?= date('d/m/Y', strtotime($inicio3m)) ?> até hoje · ver lucro por carro →</div>
   </a>
   <a class="card" href="/admin/vendas.php?etapa=vendido&de=<?= e($inicioMes) ?>&ate=<?= e($fimMes) ?>" style="display:block;color:inherit;text-decoration:none;border-top:4px solid #ea580c">
     <div style="font-size:.8rem;color:var(--muted);font-weight:600">🚙 Carros vendidos <?= $fPeriodo ? "(últimos {$fPeriodo} dias)" : 'este mês' ?></div>
