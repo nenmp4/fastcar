@@ -452,3 +452,51 @@ function marcarNotificacoesLidas(int $usuarioId, ?array $tipos = null): void {
     getDB()->prepare("UPDATE notificacoes SET lida = 1 WHERE usuario_id = ? AND lida = 0{$filtroSql}")
            ->execute(array_merge([$usuarioId], $filtroParams));
 }
+
+/**
+ * 29/11/2026, "notificação para administração" — contrato de venda assinado
+ * com parcelas que ficaram só no sistema (plano gerado antes da assinatura,
+ * ou Asaas indisponível na hora): o cliente não recebe boleto até alguém
+ * clicar "💳 Gerar cobrança real no Asaas" na venda. Avisa no sino de todo
+ * super_admin e perfil financeiro + WhatsApp interno (números de
+ * notificação de Configurações). 1x por venda (30 dias). Mesmo critério do
+ * card "Venda assinada sem cobrança no Asaas" de admin/financeiro.php.
+ * Best-effort: nunca trava a assinatura.
+ */
+function notificarVendaSemCobrancaAsaas(int $vendaId): void {
+    try {
+        $db = getDB();
+        $st = $db->prepare("
+            SELECT v.id, v.comprador_nome, o.veiculo_marca, o.veiculo_modelo, o.veiculo_placa,
+                   COUNT(l.id) AS qtd, COALESCE(SUM(l.valor), 0) AS total
+            FROM vendas v
+            JOIN fin_lancamentos l ON l.venda_id = v.id AND l.parcela_numero > 0
+                 AND COALESCE(l.origem, '') != 'asaas' AND l.status IN ('pendente', 'atrasado')
+            LEFT JOIN oportunidades o ON o.id = v.oportunidade_id
+            WHERE v.id = ? AND v.etapa = 'vendido' AND COALESCE(v.tipo_contrato, 'venda') != 'locacao'
+              AND COALESCE(v.parcelamento_periodicidade, 'mensal') != 'semanal'
+            GROUP BY v.id
+        ");
+        $st->execute([$vendaId]);
+        $v = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$v) return;
+        if (avisoRepetidoRecente('aviso_venda_sem_asaas_' . $vendaId, 30 * 86400)) return;
+
+        $veiculo = trim(($v['veiculo_marca'] ?? '') . ' ' . ($v['veiculo_modelo'] ?? '')) ?: 'veículo';
+        if (!empty($v['veiculo_placa'])) $veiculo .= ' (' . $v['veiculo_placa'] . ')';
+        $comprador = $v['comprador_nome'] ?: 'comprador';
+        $titulo = '💳 Gerar cobrança no Asaas — venda #' . $vendaId;
+        $msg = "Contrato assinado por {$comprador} ({$veiculo}). As " . (int)$v['qtd'] . ' parcela(s) de R$ '
+            . number_format((float)$v['total'], 2, ',', '.') . ' estão só no sistema — o cliente não recebe boleto até gerar no Asaas.';
+
+        $us = $db->query("SELECT id, perfil FROM usuarios WHERE perfil IN ('super_admin', 'financeiro') AND COALESCE(bloqueado, 0) = 0")->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($us as $u) {
+            $url = $u['perfil'] === 'super_admin' ? '/admin/venda.php?id=' . $vendaId . '#parcelamento' : '/admin/financeiro.php';
+            criarNotificacao((int)$u['id'], 'venda_sem_asaas', $titulo, $msg, $url);
+        }
+        $link = (function_exists('appBaseUrl') ? appBaseUrl() : 'https://sistema.fastcar.solutions') . '/admin/venda.php?id=' . $vendaId . '#parcelamento';
+        enviarAvisoInternoWhatsapp(null, "💳 *Gerar cobrança no Asaas — venda #{$vendaId}*\n{$msg}\nAbrir a venda e clicar em \"Gerar cobrança real no Asaas\": {$link}");
+    } catch (Throwable $e) {
+        // best-effort
+    }
+}

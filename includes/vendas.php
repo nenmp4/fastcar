@@ -46,6 +46,7 @@ require_once __DIR__ . '/financeiro.php'; // finGerarReceitaVendaAssinatura() �
 require_once __DIR__ . '/contratos.php'; // cancelarContratosAtivosVenda() — invalida contrato pendente ao trocar o veículo vinculado (16/10/2026). Circular (contratos.php também requer vendas.php) — seguro, nenhum dos dois chama função do outro fora de corpo de função, só na definição
 require_once __DIR__ . '/locacao.php'; // contrato de locação pura reaproveita esta tabela (27/10/2026)
 require_once __DIR__ . '/carro_reserva.php'; // carroReservaVeiculoBloqueado() — carro reserva fora do estoque (19/11/2026). Circular, seguro (só definições)
+require_once __DIR__ . '/notificacoes.php'; // notificarVendaSemCobrancaAsaas() — aviso à administração (29/11/2026)
 
 // 'whatsapp'/'qualificacao_ia'/'sem_perfil' são exclusivas de leads que
 // entraram por origem='whatsapp' — negociação manual nunca passa por elas.
@@ -322,6 +323,7 @@ function mudarEtapaVenda(int $vendaId, string $etapaNova, ?int $responsavelId = 
         // 24/09/2026, pedido direto: "na venda pagamos 5 por cento do valor
         // da entrada" — ver finRegistrarComissaoVendaFechada().
         finRegistrarComissaoVendaFechada($vendaId);
+        notificarVendaSemCobrancaAsaas($vendaId);
     } elseif ($etapaNova === 'cancelada') {
         // 19/09/2026, "cliente devolver veiculo... aquelas cobrança é
         // cancelada" — cobre tanto cancelamento pré-venda (normalmente sem

@@ -1635,6 +1635,7 @@ function registrarContratoVendaAssinadoManual(int $vendaId, array $arquivo, stri
         // Já estava Vendida: financeiro com a data do contrato (retroativo).
         finGerarReceitaVendaAssinatura($vendaId, $usuarioId, $dataAssinatura);
         finRegistrarComissaoVendaFechada($vendaId, $dataAssinatura);
+        notificarVendaSemCobrancaAsaas($vendaId);
         $db->prepare("UPDATE vendas SET data_venda = COALESCE(data_venda, ?) WHERE id = ?")->execute([$dataAssinatura, $vendaId]);
     } else {
         mudarEtapaVenda($vendaId, 'vendido', $usuarioId, 'Contrato assinado fora do sistema (arquivo enviado pela equipe)');
@@ -1660,6 +1661,7 @@ function vendaConcluirPorContratoAssinado(int $vendaId): bool {
     if ($etapa === 'vendido') {
         finGerarReceitaVendaAssinatura($vendaId, null);
         finRegistrarComissaoVendaFechada($vendaId);
+        notificarVendaSemCobrancaAsaas($vendaId);
         return false;
     }
 
