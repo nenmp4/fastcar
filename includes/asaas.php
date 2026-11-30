@@ -583,7 +583,7 @@ function asaasGerarCobrancaParceladaVenda(int $vendaId, string $asaasCustomerId,
 
     $r = asaasRequest('POST', '/payments', [
         'customer' => $asaasCustomerId,
-        'billingType' => 'UNDEFINED', // cliente escolhe (boleto/pix/cartão) na hora de pagar
+        'billingType' => 'BOLETO', // 30/11/2026, "parcelar sempre gerar em boleto" — boleto mensal (o boleto do Asaas também traz QR Pix)
         'value' => $valorParcela,
         'dueDate' => $primeiraParcelaData,
         'description' => $descricao,

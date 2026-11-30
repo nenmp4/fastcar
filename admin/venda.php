@@ -2134,7 +2134,7 @@ function adicionarParteEntrada() {
         <?php if ($podeRefazerAsaas): ?>
             <div class="alerta-info" id="refazer-asaas" style="margin-top:14px">
                 <b>⚠️ Essa venda está sem parcelas</b> — só a entrada continua ativa. Confira os números e gere as parcelas direto no Asaas
-                (o comprador paga por boleto/Pix/cartão). A entrada não é mexida.
+                (o comprador paga por boleto mensal, com QR Pix no próprio boleto). A entrada não é mexida.
             </div>
             <form method="post" onsubmit="return confirmarAcao(this, 'Gerar as parcelas no Asaas com esses números? O comprador passa a receber a cobrança.')">
                 <?= csrfField() ?>
@@ -2168,10 +2168,10 @@ function adicionarParteEntrada() {
         <?php elseif ($podeGerarAsaasPosAssinatura): ?>
             <p style="margin-top:14px">
                 <small>Contrato já assinado — agora dá pra transformar as parcelas acima em cobrança real,
-                   que o comprador paga por boleto/Pix/cartão. A entrada continua como está, nunca passa por
+                   que o comprador paga por boleto mensal (com QR Pix). A entrada continua como está, nunca passa por
                    aqui.</small>
             </p>
-            <form method="post" onsubmit="return confirmarAcao(this, 'Gerar cobrança real no Asaas? Isso cancela as parcelas locais ainda pendentes e recria as mesmas como cobrança de verdade (boleto/Pix/cartão) no Asaas. A entrada continua local, intocada.')">
+            <form method="post" onsubmit="return confirmarAcao(this, 'Gerar cobrança real no Asaas? Isso cancela as parcelas locais ainda pendentes e recria as mesmas como cobrança de verdade (boleto mensal) no Asaas. A entrada continua local, intocada.')">
                 <?= csrfField() ?>
                 <input type="hidden" name="acao" value="gerar_asaas_pos_assinatura">
                 <?php if ((string)($v['parcelamento_primeira_parcela_data'] ?? '') < date('Y-m-d')): ?>
@@ -2232,7 +2232,7 @@ function adicionarParteEntrada() {
                 <input type="radio" name="periodicidade" value="semanal"> Semanal
             </label>
             <p><small>Isso gera só o registro local, pra conferir os números antes de assinar o contrato.
-               <?= asaasConfigured() ? 'A cobrança real pelo Asaas (boleto/Pix/cartão) fica disponível depois que o contrato for assinado — só pra plano mensal, o Asaas não cobra em cadência semanal.' : 'Asaas não configurado — fica só registrado no financeiro do CRM.' ?></small></p>
+               <?= asaasConfigured() ? 'A cobrança real pelo Asaas (boleto mensal) fica disponível depois que o contrato for assinado — só pra plano mensal, o Asaas não cobra em cadência semanal.' : 'Asaas não configurado — fica só registrado no financeiro do CRM.' ?></small></p>
             <button type="submit">Gerar plano de parcelamento</button>
         </form>
     <?php endif; ?>
