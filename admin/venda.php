@@ -1062,7 +1062,7 @@ $percentualFipe = ($v['valor_fipe_referencia'] && $v['preco_venda'])
 </div>
 
 <?php if ($v['origem'] === 'whatsapp'): ?>
-<div class="card" data-aba="👤 Comprador">
+<div class="card" data-passo="1" data-aba="👤 Comprador">
     <h3>🤖 Lead qualificado por IA</h3>
     <p><small>Entrou sozinho pela instância de WhatsApp de vendas.
        <a href="/admin/vendas_inbox.php?telefone=<?= e($v['comprador_telefone']) ?>">Ver conversa no WhatsApp Vendas →</a></small></p>
@@ -1109,7 +1109,7 @@ $percentualFipe = ($v['valor_fipe_referencia'] && $v['preco_venda'])
 </div>
 <?php endif; ?>
 
-<div class="card" data-aba="👤 Comprador">
+<div class="card" data-passo="1" data-aba="👤 Comprador">
     <h3>📍 Visita presencial</h3>
     <?php if ((int)$v['aceita_visitar_fastcar'] === 1 && $v['visita_dia_horario_texto']): ?>
         <p><span class="badge badge-info">📅 Agendada: <?= e($v['visita_dia_horario_texto']) ?><?= $v['visita_data_resolvida'] ? ' (' . date('d/m/Y', strtotime($v['visita_data_resolvida'])) . ')' : '' ?></span></p>
@@ -1144,7 +1144,7 @@ $percentualFipe = ($v['valor_fipe_referencia'] && $v['preco_venda'])
 </div>
 
 <?php if (!in_array($v['etapa'], ['vendido', 'cancelada', 'sem_perfil'], true)): ?>
-<div class="card" data-aba="🚗 Veículo">
+<div class="card" data-passo="2" data-aba="🚗 Veículo">
     <?php if ($v['oportunidade_id'] && ($_SESSION['admin_perfil'] ?? '') === 'super_admin'): ?>
         <p style="margin:0 0 10px"><a class="btn" href="/admin/veiculo_historico.php?id=<?= (int)$v['oportunidade_id'] ?>">⚙️ Histórico do veículo</a>
            <small>— compra, vistorias, vendas anteriores e contratos deste carro</small></p>
@@ -1183,7 +1183,7 @@ $percentualFipe = ($v['valor_fipe_referencia'] && $v['preco_venda'])
 <?php endif; ?>
 
 <?php if ($v['oportunidade_id']): ?>
-<div class="card" data-aba="🚗 Veículo">
+<div class="card" data-passo="2" data-aba="🚗 Veículo">
     <h3>📸 Fotos e vídeos pra revenda</h3>
     <p><small>Fica ligado ao VEÍCULO (não a esta negociação específica) — some depois de qualquer nova tentativa de
        venda do mesmo carro. A IA de vendas manda essas mídias sozinha pro comprador quando identifica interesse
@@ -1276,7 +1276,7 @@ $percentualFipe = ($v['valor_fipe_referencia'] && $v['preco_venda'])
 </div>
 <?php endif; ?>
 
-<div class="card" data-aba="👤 Comprador">
+<div class="card" data-passo="1" data-aba="👤 Comprador">
     <h3>👤 Dados do <?= $ehLocacao ? "locatário" : "comprador" ?></h3>
     <p><small>Alimenta a qualificação do COMPRADOR no contrato-mestre de venda (includes/contratos_pdf.php).</small></p>
     <form method="post">
@@ -1345,7 +1345,7 @@ $percentualFipe = ($v['valor_fipe_referencia'] && $v['preco_venda'])
 </div>
 
 <?php if ($v['oportunidade_id']): ?>
-<div class="card" data-aba="📎 Documentos">
+<div class="card" data-passo="4" data-aba="📎 Documentos">
     <h3>📎 Documentos do comprador</h3>
     <p><small>Espelha o wizard de compra — mesmo rito (1 documento por vez, IA lê e pré-preenche, comprador revisa e
        confirma), mas só 2 etapas: CNH/RG e comprovante de endereço (comprador de revenda não tem financiamento
@@ -1527,7 +1527,7 @@ $percentualFipe = ($v['valor_fipe_referencia'] && $v['preco_venda'])
 <?php endif; ?>
 
 <?php if (!$ehLocacao): // locação não tem entrada/bem de troca ?>
-<div class="card" data-aba="📝 Contrato">
+<div class="card" data-passo="3" data-aba="📝 Contrato">
     <h3>💰 Entrada — PIX ou espécie (em partes)</h3>
     <p><small>Réplica do fluxo do sistema antigo: a entrada pode ser paga em mais de uma parte, cada uma com valor e
        data próprios. O total das partes abaixo é sempre o "Valor pago pelo comprador na contratação" do Quadro-Resumo
@@ -1592,7 +1592,7 @@ function adicionarParteEntrada() {
 }
 </script>
 
-<div class="card" data-aba="📝 Contrato">
+<div class="card" data-passo="3" data-aba="📝 Contrato">
     <h3>🔁 Bem recebido como parte da entrada</h3>
     <p><small>Veículo ou outro bem que o comprador entregou como parte do pagamento — entra no Quadro-Resumo do
        contrato, mas nunca soma na entrada em dinheiro acima (o valor do bem não gera receita/lançamento financeiro,
@@ -1636,7 +1636,7 @@ function adicionarParteEntrada() {
 
 <?php endif; ?>
 
-<div class="card" data-aba="📝 Contrato">
+<div class="card" data-passo="5" data-aba="📝 Contrato">
 <?php if ($v['oportunidade_id']): ?>
     <h3>📊 Valor FIPE do veículo</h3>
     <p><small>Usado no contrato de venda (comissão de <?= PROMISSORIA_COMISSAO_PCT ?>% da FIPE, % da FIPE) — é o mesmo valor do
@@ -2017,7 +2017,7 @@ function adicionarParteEntrada() {
 </div>
 
 <?php if (!$ehLocacao): // aluguel é lançado manualmente no Financeiro ?>
-<div class="card" id="parcelamento" data-aba="💳 Financeiro">
+<div class="card" id="parcelamento" data-passo="6" data-aba="💳 Financeiro">
     <h3>💳 Financeiro — plano de parcelamento</h3>
     <p><small>Fastcar vende o veículo financiado pro comprador — entrada + parcelas. Gera 1x só; depois disso os
        lançamentos são acompanhados em <a href="/admin/financeiro.php">Financeiro</a>.</small></p>
@@ -2241,7 +2241,7 @@ function adicionarParteEntrada() {
 </div>
 <?php endif; ?>
 
-<div class="grid-2" data-aba="📅 Andamento">
+<div class="grid-2" data-passo="8" data-aba="📅 Andamento">
     <div class="card">
         <h3>Próxima ação</h3>
         <form method="post">
@@ -2380,7 +2380,7 @@ function adicionarParteEntrada() {
     </div>
 </div>
 
-<div class="card" data-aba="📅 Andamento">
+<div class="card" data-passo="8" data-aba="📅 Andamento">
     <h3>Histórico de etapas</h3>
     <?php if (!$historico): ?>
         <p><small>Sem histórico ainda.</small></p>
@@ -2407,7 +2407,7 @@ if ($v['oportunidade_id']) {
 }
 ?>
 <?php if ($outrasNegociacoes): ?>
-<div class="card" data-aba="📅 Andamento">
+<div class="card" data-passo="8" data-aba="📅 Andamento">
     <h3>📜 Outros compradores deste veículo (<?= count($outrasNegociacoes) ?>)</h3>
     <table class="tabela-oportunidades">
         <thead><tr><th>Comprador</th><th>Situação</th><th>Preço</th><th>Aberta em</th><th></th></tr></thead>
@@ -2427,7 +2427,7 @@ if ($v['oportunidade_id']) {
 <?php endif; ?>
 
 <?php if ($v['oportunidade_id']): ?>
-<div class="card" data-aba="🚗 Veículo">
+<div class="card" data-passo="7" data-aba="🚗 Veículo">
     <h3>🔍 Checklist de vistoria do veículo</h3>
     <?php if ($avaliacoesVeiculo): ?>
         <table>
@@ -2488,6 +2488,7 @@ if ($v['oportunidade_id']) {
 
 </main>
 <?php include __DIR__ . '/_abas.php'; ?>
+<?php include __DIR__ . '/_wizard_venda.php'; ?>
 <script>
 // 26/09/2026, "permita copia link para enviar sem depender da instância
 // pois estamos com problemas" — mesmo padrão de admin/oportunidade.php:
