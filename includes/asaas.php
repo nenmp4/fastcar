@@ -42,7 +42,7 @@ function asaasConfigured(): bool {
  * quem chama decide o que fazer com a falha (mesmo contrato de erro do
  * resto do projeto, ex: GoogleDrive::lastError).
  */
-function asaasRequest(string $method, string $path, ?array $body = null): array {
+function asaasRequest(string $method, string $path, ?array $body = null, int $timeout = 20): array {
     if (!asaasConfigured()) {
         return ['ok' => false, 'http' => 0, 'dados' => [], 'erro' => 'Chave da API Asaas não configurada.'];
     }
@@ -57,7 +57,7 @@ function asaasRequest(string $method, string $path, ?array $body = null): array 
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_CUSTOMREQUEST => strtoupper($method),
         CURLOPT_HTTPHEADER => $headers,
-        CURLOPT_TIMEOUT => 20,
+        CURLOPT_TIMEOUT => $timeout,
     ];
     if ($body !== null) $opts[CURLOPT_POSTFIELDS] = json_encode($body);
     curl_setopt_array($ch, $opts);
@@ -398,16 +398,12 @@ function asaasCriarClienteSeNecessario(string $nome, string $cpfCnpj, string $te
  * importado. Ignora cobrança apagada, estornada ou de outra venda.
  */
 /**
- * 30/11/2026, "como podemos verificar se gerou" — consulta AO VIVO no Asaas
- * (só leitura) as cobranças do comprador desta venda. Acha o cliente Asaas
- * pelos lançamentos da venda, pelo vínculo em fin_asaas_clientes ou pelo CPF
- * do comprador — nunca cria cliente. Devolve ['ok','erro','clientes'=>n,
- * 'cobrancas'=>[...]], cada cobrança com id/valor/vencimento/status/
- * parcelamento/link e se já está ligada a esta venda no sistema.
+ * 30/11/2026 — ids de cliente Asaas de uma venda: pelos lançamentos da venda,
+ * pelo vínculo em fin_asaas_clientes ou pelo CPF do comprador (busca no
+ * Asaas só se nada achar aqui). Nunca cria cliente. Devolve [id => true].
  */
-function asaasConferirCobrancasVenda(int $vendaId): array {
+function _asaasClientesDaVenda(int $vendaId): array {
     $db = getDB();
-    if (!asaasConfigured()) return ['ok' => false, 'erro' => 'Chave da API Asaas não configurada em Configurações.', 'clientes' => 0, 'cobrancas' => []];
     $ids = [];
     $st = $db->prepare("SELECT DISTINCT asaas_customer_id FROM fin_lancamentos WHERE venda_id = ? AND asaas_customer_id != '' AND asaas_customer_id IS NOT NULL");
     $st->execute([$vendaId]);
@@ -430,6 +426,21 @@ function asaasConferirCobrancasVenda(int $vendaId): array {
             }
         }
     }
+    return $ids;
+}
+
+/**
+ * 30/11/2026, "como podemos verificar se gerou" — consulta AO VIVO no Asaas
+ * (só leitura) as cobranças do comprador desta venda. Acha o cliente Asaas
+ * pelos lançamentos da venda, pelo vínculo em fin_asaas_clientes ou pelo CPF
+ * do comprador — nunca cria cliente. Devolve ['ok','erro','clientes'=>n,
+ * 'cobrancas'=>[...]], cada cobrança com id/valor/vencimento/status/
+ * parcelamento/link e se já está ligada a esta venda no sistema.
+ */
+function asaasConferirCobrancasVenda(int $vendaId): array {
+    $db = getDB();
+    if (!asaasConfigured()) return ['ok' => false, 'erro' => 'Chave da API Asaas não configurada em Configurações.', 'clientes' => 0, 'cobrancas' => []];
+    $ids = _asaasClientesDaVenda($vendaId);
     if (!$ids) return ['ok' => true, 'erro' => '', 'clientes' => 0, 'cobrancas' => []];
 
     $nesta = $db->prepare("SELECT 1 FROM fin_lancamentos WHERE asaas_payment_id = ? AND venda_id = ? LIMIT 1");
@@ -520,13 +531,35 @@ function asaasCobrancasExistentesDoCliente(string $asaasCustomerId, int $vendaId
 function asaasListarParcelasDoGrupo(string $installmentId): array {
     $todas = [];
     for ($offset = 0; $offset < 1000; $offset += 100) {
-        $r = asaasRequest('GET', '/payments?installment=' . rawurlencode($installmentId) . '&limit=100&offset=' . $offset);
+        $r = asaasRequest('GET', '/payments?installment=' . rawurlencode($installmentId) . '&limit=100&offset=' . $offset, null, 60);
         if (!$r['ok']) break;
         $pag = $r['dados']['data'] ?? [];
         foreach ($pag as $p) $todas[] = $p;
         if (empty($r['dados']['hasMore']) || !$pag) break;
     }
     return $todas;
+}
+
+/**
+ * 30/11/2026 — acha no Asaas o parcelamento criado pra esta venda (cobrança
+ * com installment e "Venda #N" na descrição, de um cliente da venda).
+ * Devolve [grupo, cliente] ou ['', ''].
+ */
+function _asaasAcharParcelamentoDaVenda(int $vendaId): array {
+    $padrao = '/Venda #' . $vendaId . '(?!\d)/';
+    foreach (array_keys(_asaasClientesDaVenda($vendaId)) as $cid) {
+        for ($offset = 0; $offset < 500; $offset += 100) {
+            $r = asaasRequest('GET', '/payments?customer=' . rawurlencode((string)$cid) . '&limit=100&offset=' . $offset);
+            if (!$r['ok']) break;
+            foreach ($r['dados']['data'] ?? [] as $p) {
+                if (!empty($p['deleted']) || empty($p['installment'])) continue;
+                if (!preg_match($padrao, (string)($p['description'] ?? ''))) continue;
+                return [(string)$p['installment'], (string)$cid];
+            }
+            if (empty($r['dados']['hasMore'])) break;
+        }
+    }
+    return ['', ''];
 }
 
 /**
@@ -542,13 +575,23 @@ function asaasCompletarParcelasVenda(int $vendaId): int {
         ORDER BY parcela_numero LIMIT 1");
     $st->execute([$vendaId]);
     $um = $st->fetch(PDO::FETCH_ASSOC);
-    if (!$um) return 0;
-    $r = asaasRequest('GET', '/payments/' . rawurlencode((string)$um['asaas_payment_id']));
-    $grupo = $r['ok'] ? (string)($r['dados']['installment'] ?? '') : '';
+    if ($um) {
+        $r = asaasRequest('GET', '/payments/' . rawurlencode((string)$um['asaas_payment_id']));
+        $grupo = $r['ok'] ? (string)($r['dados']['installment'] ?? '') : '';
+    } else {
+        // 30/11/2026, venda #127: o parcelamento foi criado no Asaas mas o
+        // pedido caiu antes de gravar aqui (parcelas locais já canceladas,
+        // as do Asaas "não ligadas"). Procura no Asaas, entre as cobranças do
+        // comprador, um parcelamento com "Venda #N" na descrição.
+        [$grupo, $cliente] = _asaasAcharParcelamentoDaVenda($vendaId);
+        if ($grupo === '') return 0;
+        $um = ['asaas_customer_id' => $cliente, 'parcela_total' => 0];
+    }
     if ($grupo === '') return 0;
     $lista = asaasListarParcelasDoGrupo($grupo);
     if (!$lista) return 0;
-    $existe = $db->prepare("SELECT 1 FROM fin_lancamentos WHERE asaas_payment_id = ?");
+    $existe = $db->prepare("SELECT id, venda_id FROM fin_lancamentos WHERE asaas_payment_id = ?");
+    $ligar = $db->prepare("UPDATE fin_lancamentos SET venda_id = ?, parcela_numero = ?, parcela_total = ? WHERE id = ? AND venda_id IS NULL");
     $ins = $db->prepare("INSERT INTO fin_lancamentos
         (tipo, descricao, valor, data_vencimento, status, venda_id, parcela_numero, parcela_total, origem, asaas_payment_id, asaas_customer_id)
         VALUES ('receita', ?, ?, ?, ?, ?, ?, ?, 'asaas', ?, ?)");
@@ -558,7 +601,15 @@ function asaasCompletarParcelasVenda(int $vendaId): int {
         $pid = (string)($p['id'] ?? '');
         if ($pid === '') continue;
         $existe->execute([$pid]);
-        if ($existe->fetchColumn()) continue;
+        $ja = $existe->fetch(PDO::FETCH_ASSOC);
+        if ($ja) {
+            // Importada pelo cron sem a venda: só liga (nunca duplica).
+            if ($ja['venda_id'] === null) {
+                $ligar->execute([$vendaId, (int)($p['installmentNumber'] ?? ($idx + 1)), $total, (int)$ja['id']]);
+                $novas += $ligar->rowCount();
+            }
+            continue;
+        }
         $ins->execute([
             (string)($p['description'] ?? ''), (float)($p['value'] ?? 0), (string)($p['dueDate'] ?? ''),
             asaasStatusParaFin((string)($p['status'] ?? 'PENDING')), $vendaId,
@@ -581,6 +632,10 @@ function asaasGerarCobrancaParceladaVenda(int $vendaId, string $asaasCustomerId,
         return ['ok' => false, 'erro' => 'Esta venda já tem parcela(s) ativa(s) — cancele o plano atual antes de gerar outro.'];
     }
 
+    // 30/11/2026, venda #127: com 50 parcelas o pedido demorou, foi cortado
+    // depois do Asaas criar e antes de gravar aqui. Nunca para no meio.
+    @ignore_user_abort(true);
+    @set_time_limit(300);
     $r = asaasRequest('POST', '/payments', [
         'customer' => $asaasCustomerId,
         'billingType' => 'BOLETO', // 30/11/2026, "parcelar sempre gerar em boleto" — boleto mensal (o boleto do Asaas também traz QR Pix)
@@ -589,8 +644,14 @@ function asaasGerarCobrancaParceladaVenda(int $vendaId, string $asaasCustomerId,
         'description' => $descricao,
         'installmentCount' => $numParcelas,
         'installmentValue' => $valorParcela,
-    ]);
-    if (!$r['ok']) return ['ok' => false, 'erro' => $r['erro']];
+    ], 120); // 30/11/2026: criar 50 parcelas passava dos 20s ("timed out after 20000 milliseconds") — e o Asaas criava mesmo assim
+    if (!$r['ok']) {
+        // Tempo esgotado não quer dizer que falhou: o Asaas costuma terminar de
+        // criar. Antes de desistir, procura o parcelamento desta venda lá.
+        [$grupoAchado] = _asaasAcharParcelamentoDaVenda($vendaId);
+        if ($grupoAchado === '') return ['ok' => false, 'erro' => $r['erro']];
+        $r = ['ok' => true, 'dados' => ['installment' => $grupoAchado]];
+    }
 
     $installmentGroupId = $r['dados']['installment'] ?? null;
     $pagamentos = [$r['dados']];
@@ -605,9 +666,18 @@ function asaasGerarCobrancaParceladaVenda(int $vendaId, string $asaasCustomerId,
             (tipo, descricao, valor, data_vencimento, status, venda_id, parcela_numero, parcela_total, origem, asaas_payment_id, asaas_customer_id)
         VALUES ('receita', ?, ?, ?, 'pendente', ?, ?, ?, 'asaas', ?, ?)
     ");
+    $existe = $db->prepare("SELECT id, venda_id FROM fin_lancamentos WHERE asaas_payment_id = ?");
+    $ligar = $db->prepare("UPDATE fin_lancamentos SET venda_id = ?, parcela_numero = ?, parcela_total = ? WHERE id = ? AND venda_id IS NULL");
     $criadas = 0;
     foreach ($pagamentos as $idx => $p) {
         $num = (int)($p['installmentNumber'] ?? ($idx + 1));
+        $pid = (string)($p['id'] ?? '');
+        if ($pid === '') continue; // resposta incompleta (só o grupo) — o "Sincronizar" completa depois
+        $existe->execute([$pid]);
+        if ($ja = $existe->fetch(PDO::FETCH_ASSOC)) {
+            if ($ja['venda_id'] === null) { $ligar->execute([$vendaId, $num, $numParcelas, (int)$ja['id']]); $criadas += $ligar->rowCount(); }
+            continue;
+        }
         $ins->execute([
             (string)($p['description'] ?? $descricao),
             (float)($p['value'] ?? $valorParcela),

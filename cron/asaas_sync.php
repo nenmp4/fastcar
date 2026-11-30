@@ -67,6 +67,19 @@ try {
     }
 } catch (Throwable $e) { log_asaas_sync('Erro ao completar parcelas: ' . $e->getMessage()); }
 
+// 30/11/2026, venda #127 — parcelamento criado no Asaas mas não gravado aqui
+// (pedido cortado por tempo): venda vendida, plano mensal, sem nenhuma parcela
+// ativa no sistema → procura no Asaas pelo "Venda #N" e traz.
+try {
+    $stR = getDB()->query("SELECT v.id FROM vendas v WHERE v.etapa = 'vendido' AND COALESCE(v.parcelamento_qtd_parcelas, 0) > 0
+        AND NOT EXISTS (SELECT 1 FROM fin_lancamentos l WHERE l.venda_id = v.id AND l.parcela_numero > 0 AND l.status != 'cancelado')
+        AND EXISTS (SELECT 1 FROM fin_lancamentos l WHERE l.venda_id = v.id AND l.parcela_numero > 0 AND l.status = 'cancelado')");
+    foreach ($stR->fetchAll(PDO::FETCH_COLUMN) as $vid) {
+        $n = asaasCompletarParcelasVenda((int)$vid);
+        if ($n) log_asaas_sync("Venda #{$vid}: {$n} parcela(s) criadas no Asaas e que não tinham sido gravadas foram trazidas.");
+    }
+} catch (Throwable $e) { log_asaas_sync('Erro ao recuperar parcelamento: ' . $e->getMessage()); }
+
 $r = asaasSincronizarPendentes(100);
 if (!$r['ok']) {
     log_asaas_sync('Erro: ' . $r['erro']);
