@@ -466,16 +466,21 @@ function asaasCobrancasExistentesDoCliente(string $asaasCustomerId, int $vendaId
     $deOutraVenda = $db->prepare("SELECT 1 FROM fin_lancamentos WHERE asaas_payment_id = ? AND venda_id IS NOT NULL LIMIT 1");
     $ativos = ['PENDING', 'OVERDUE', 'RECEIVED', 'CONFIRMED', 'RECEIVED_IN_CASH', 'AWAITING_RISK_ANALYSIS'];
     $achadas = [];
-    $r = asaasRequest('GET', '/payments?customer=' . rawurlencode($asaasCustomerId) . '&limit=100');
-    if ($r['ok']) {
+    // 30/11/2026: paginado (100 por página, até 500) — antes só lia a 1ª página.
+    $leuAlgo = false;
+    for ($offset = 0; $offset < 500; $offset += 100) {
+        $r = asaasRequest('GET', '/payments?customer=' . rawurlencode($asaasCustomerId) . '&limit=100&offset=' . $offset);
+        if (!$r['ok']) break;
+        $leuAlgo = true;
         foreach ($r['dados']['data'] ?? [] as $p) {
             if (!empty($p['deleted']) || !in_array((string)($p['status'] ?? ''), $ativos, true)) continue;
             $deOutraVenda->execute([(string)($p['id'] ?? '')]);
             if ($deOutraVenda->fetchColumn()) continue;
             $achadas[] = ['id' => (string)($p['id'] ?? ''), 'valor' => (float)($p['value'] ?? 0), 'vencimento' => (string)($p['dueDate'] ?? '')];
         }
-        return $achadas;
+        if (empty($r['dados']['hasMore'])) break;
     }
+    if ($leuAlgo) return $achadas;
     $st = $db->prepare("SELECT asaas_payment_id AS id, valor, data_vencimento AS vencimento FROM fin_lancamentos
         WHERE asaas_customer_id = ? AND origem = 'asaas' AND status != 'cancelado' AND venda_id IS NULL");
     $st->execute([$asaasCustomerId]);
