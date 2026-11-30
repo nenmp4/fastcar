@@ -87,6 +87,14 @@ if (!$r['ok']) {
     log_asaas_sync("{$r['atualizados']} cobrança(s) resincronizada(s).");
 }
 
+// 30/11/2026 — parcela já no Asaas + a mesma pendente "só no sistema": some a do sistema.
+try {
+    foreach (getDB()->query("SELECT DISTINCT venda_id FROM fin_lancamentos WHERE origem = 'asaas' AND venda_id IS NOT NULL AND parcela_numero > 0 AND status != 'cancelado'")->fetchAll(PDO::FETCH_COLUMN) as $vid) {
+        $n = asaasTirarParcelasLocaisDuplicadas((int)$vid);
+        if ($n) log_asaas_sync("Venda #{$vid}: {$n} parcela(s) repetida(s) do sistema canceladas (já estão no Asaas).");
+    }
+} catch (Throwable $e) { log_asaas_sync('Erro ao tirar parcelas repetidas: ' . $e->getMessage()); }
+
 // 30/11/2026 — Pix da entrada recebido no Asaas x entrada lançada no sistema (não contar 2x).
 require_once ROOT . '/includes/financeiro.php';
 try {

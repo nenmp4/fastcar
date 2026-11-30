@@ -541,6 +541,36 @@ function asaasListarParcelasDoGrupo(string $installmentId): array {
 }
 
 /**
+ * 30/11/2026, venda #127 ("sistema tem sumir") — venda com parcelas já no
+ * Asaas E as mesmas parcelas ainda pendentes "só no sistema" (pedido cortado
+ * reativou as locais) → cancela as locais PENDENTES (nunca pago/atrasado,
+ * nunca entrada) com histórico. Só age quando o Asaas tem pelo menos tantas
+ * parcelas ativas quanto as locais pendentes. Devolve quantas cancelou.
+ */
+function asaasTirarParcelasLocaisDuplicadas(int $vendaId): int {
+    try {
+        require_once __DIR__ . '/financeiro.php';
+        $db = getDB();
+        $st = $db->prepare("SELECT
+            SUM(CASE WHEN origem = 'asaas' AND status != 'cancelado' THEN 1 ELSE 0 END),
+            SUM(CASE WHEN COALESCE(origem,'') != 'asaas' AND status = 'pendente' THEN 1 ELSE 0 END)
+            FROM fin_lancamentos WHERE venda_id = ? AND parcela_numero > 0");
+        $st->execute([$vendaId]);
+        [$noAsaas, $locais] = array_map('intval', $st->fetch(PDO::FETCH_NUM));
+        if ($noAsaas === 0 || $locais === 0 || $noAsaas < $locais) return 0;
+        $r = finCancelarParcelasPendentesVenda($vendaId);
+        $n = (int)($r['canceladas'] ?? 0);
+        if ($n) {
+            $db->prepare("INSERT INTO venda_historico (venda_id, etapa_anterior, etapa_nova, responsavel_id, observacao) VALUES (?, 'vendido', 'vendido', NULL, ?)")
+               ->execute([$vendaId, "{$n} parcela(s) que estavam só no sistema foram canceladas — as mesmas já estão no Asaas (não conta 2x)."]);
+        }
+        return $n;
+    } catch (Throwable $e) {
+        return 0;
+    }
+}
+
+/**
  * 30/11/2026 — acha no Asaas o parcelamento criado pra esta venda (cobrança
  * com installment e "Venda #N" na descrição, de um cliente da venda).
  * Devolve [grupo, cliente] ou ['', ''].
