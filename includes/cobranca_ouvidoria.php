@@ -69,6 +69,34 @@ function cobrancaAtualizarDoAsaas(): array {
     return ['ok' => true, 'novos' => (int)$r['novos'], 'atualizados' => (int)$r['atualizados'], 'antes' => $antes, 'depois' => $depois];
 }
 
+/**
+ * Confere no Asaas (GET /payments/{id}) o status de cada lançamento e grava
+ * aqui; devolve só os que continuam em aberto. Falha de rede numa parcela =
+ * mantém como está (nunca some da cobrança por erro do Asaas).
+ */
+function cobrancaConferirNoAsaas(array $itens): array {
+    if (!asaasConfigured()) return ['abertos' => $itens, 'pagos' => 0];
+    $db = getDB();
+    $abertos = []; $pagos = 0;
+    foreach ($itens as $i) {
+        if (empty($i['asaas_payment_id'])) { $abertos[] = $i; continue; }
+        $r = asaasRequest('GET', '/payments/' . rawurlencode((string)$i['asaas_payment_id']));
+        if (!$r['ok']) { $abertos[] = $i; continue; }
+        $status = asaasStatusParaFin((string)($r['dados']['status'] ?? ''));
+        if ($status !== $i['status']) {
+            $pag = (string)($r['dados']['paymentDate'] ?? $r['dados']['clientPaymentDate'] ?? '') ?: null;
+            try {
+                $db->prepare("UPDATE fin_lancamentos SET status=?, data_pagamento=COALESCE(?, data_pagamento), updated_at=datetime('now','localtime') WHERE id=?")
+                   ->execute([$status, $pag, $i['id']]);
+            } catch (Throwable $e) {}
+            $i['status'] = $status;
+        }
+        if (in_array($status, ['pago', 'cancelado'], true)) { if ($status === 'pago') $pagos++; continue; }
+        $abertos[] = $i;
+    }
+    return ['abertos' => $abertos, 'pagos' => $pagos];
+}
+
 /** Link do boleto/Pix da cobrança no Asaas (null se não tiver). */
 function cobrancaLinkAsaas(array $l): ?string {
     if (empty($l['asaas_payment_id']) || !asaasConfigured()) return null;
@@ -99,7 +127,15 @@ function cobrancaPreparar(int $lancamentoId): array {
     $c = cobrancaContatoDoLancamento($l);
     if ($c['telefone'] === '') return ['ok' => false, 'erro' => 'Esse lançamento não tem telefone do cliente (vincule a venda/cliente ou o cliente Asaas).'];
 
-    $itens = cobrancaItensEmAberto($l);
+    // 30/11/2026 ("sincronizar com pagamento do Asaas") — confere ao vivo no
+    // Asaas cada parcela antes de montar a cobrança; o que já foi pago lá é
+    // baixado aqui e sai da mensagem (nunca cobra quem já pagou entre um
+    // sync e outro).
+    $conf = cobrancaConferirNoAsaas(cobrancaItensEmAberto($l));
+    $itens = $conf['abertos'];
+    if (!$itens) {
+        return ['ok' => false, 'erro' => 'Esse cliente já pagou no Asaas — status atualizado aqui (' . $conf['pagos'] . ' parcela(s) baixada(s)). Nada a cobrar.', 'ja_pago' => true];
+    }
     $total = 0.0;
     $linhas = [];
     $hoje = strtotime(date('Y-m-d'));
@@ -112,7 +148,7 @@ function cobrancaPreparar(int $lancamentoId): array {
             : mb_substr((string)$i['descricao'], 0, 50);
         $linhas[] = "• {$desc} — venc. {$venc} — R$ " . number_format((float)$i['valor'], 2, ',', '.') . ($dias > 0 ? " ({$dias} dia(s) em atraso)" : '');
     }
-    $link = cobrancaLinkAsaas($l);
+    $link = cobrancaLinkAsaas($itens[0]);
     $primeiro = $c['nome'] !== '' ? explode(' ', ucwords(mb_strtolower($c['nome'])))[0] : '';
     $msg = 'Olá' . ($primeiro !== '' ? ", {$primeiro}" : '') . "! Tudo bem? Aqui é do financeiro da Fastcar Solutions.\n\n"
          . (count($itens) > 1 ? "Constam em aberto no seu contrato:\n" : "Consta em aberto no seu contrato:\n")
