@@ -1263,6 +1263,11 @@ $filtroEspecialVendasLabel = [
 <?php $vendasSemAsaas = listarVendasSemCobrancaAsaas($souDono ? $meuId : null); include __DIR__ . '/_card_vendas_sem_asaas.php'; ?>
 
 <div class="stat-grid">
+    <?php $qtdSemAsaas = count($vendasSemAsaas); /* 30/11/2026: card rápido das vendas que precisam gerar cobrança no Asaas — clica e desce pra lista */ ?>
+    <a class="stat-card <?= $qtdSemAsaas ? 'alerta' : 'sucesso' ?>" href="<?= $qtdSemAsaas ? '#vendas-sem-asaas' : '#' ?>"<?= $qtdSemAsaas ? '' : ' onclick="return false"' ?> title="Contrato assinado, parcelas ainda só no sistema — o cliente não recebe boleto até gerar no Asaas">
+        <div class="valor"><?= $qtdSemAsaas ?></div>
+        <div class="rotulo">💳 Precisam gerar cobrança no Asaas</div>
+    </a>
     <a class="stat-card" href="/admin/vendas.php">
         <div class="valor"><?= (int)$stats['ativas'] ?></div>
         <div class="rotulo"><?= $souDono ? 'Minhas' : '' ?> negociações ativas</div>

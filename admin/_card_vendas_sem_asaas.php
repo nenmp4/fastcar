@@ -7,7 +7,7 @@
  */
 $vendasSemAsaas = $vendasSemAsaas ?? [];
 if ($vendasSemAsaas): $podeAbrirVenda = podeAcessarVendas(); ?>
-<div class="card" style="border-left:4px solid #dc2626">
+<div class="card" id="vendas-sem-asaas" style="border-left:4px solid #dc2626;scroll-margin-top:90px">
   <h2 style="margin-bottom:1rem">💳 Venda assinada sem cobrança no Asaas (<?= count($vendasSemAsaas) ?>)</h2>
   <p style="color:var(--muted);font-size:.85rem;margin-top:-.5rem">
     Contrato já assinado, mas as parcelas ainda estão só no sistema — <strong>o cliente não recebe boleto/Pix</strong>
