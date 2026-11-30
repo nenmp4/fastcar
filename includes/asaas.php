@@ -397,6 +397,70 @@ function asaasCriarClienteSeNecessario(string $nome, string $cpfCnpj, string $te
  * conferência. Pergunta ao Asaas; se a consulta falhar, usa o que já foi
  * importado. Ignora cobrança apagada, estornada ou de outra venda.
  */
+/**
+ * 30/11/2026, "como podemos verificar se gerou" — consulta AO VIVO no Asaas
+ * (só leitura) as cobranças do comprador desta venda. Acha o cliente Asaas
+ * pelos lançamentos da venda, pelo vínculo em fin_asaas_clientes ou pelo CPF
+ * do comprador — nunca cria cliente. Devolve ['ok','erro','clientes'=>n,
+ * 'cobrancas'=>[...]], cada cobrança com id/valor/vencimento/status/
+ * parcelamento/link e se já está ligada a esta venda no sistema.
+ */
+function asaasConferirCobrancasVenda(int $vendaId): array {
+    $db = getDB();
+    if (!asaasConfigured()) return ['ok' => false, 'erro' => 'Chave da API Asaas não configurada em Configurações.', 'clientes' => 0, 'cobrancas' => []];
+    $ids = [];
+    $st = $db->prepare("SELECT DISTINCT asaas_customer_id FROM fin_lancamentos WHERE venda_id = ? AND asaas_customer_id != '' AND asaas_customer_id IS NOT NULL");
+    $st->execute([$vendaId]);
+    foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $c) $ids[(string)$c] = true;
+    $st = $db->prepare("SELECT asaas_id FROM fin_asaas_clientes WHERE venda_id = ?");
+    $st->execute([$vendaId]);
+    foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $c) $ids[(string)$c] = true;
+    $st = $db->prepare("SELECT comprador_cpf FROM vendas WHERE id = ?");
+    $st->execute([$vendaId]);
+    $cpf = preg_replace('/\D/', '', (string)$st->fetchColumn());
+    if ($cpf !== '') {
+        $st = $db->prepare("SELECT asaas_id FROM fin_asaas_clientes
+            WHERE REPLACE(REPLACE(REPLACE(REPLACE(cpf_cnpj, '.', ''), '-', ''), '/', ''), ' ', '') = ?");
+        $st->execute([$cpf]);
+        foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $c) $ids[(string)$c] = true;
+        if (!$ids) {
+            $busca = asaasRequest('GET', '/customers?cpfCnpj=' . rawurlencode($cpf));
+            foreach (($busca['ok'] ? ($busca['dados']['data'] ?? []) : []) as $c) {
+                if (empty($c['deleted']) && !empty($c['id'])) $ids[(string)$c['id']] = true;
+            }
+        }
+    }
+    if (!$ids) return ['ok' => true, 'erro' => '', 'clientes' => 0, 'cobrancas' => []];
+
+    $nesta = $db->prepare("SELECT 1 FROM fin_lancamentos WHERE asaas_payment_id = ? AND venda_id = ? LIMIT 1");
+    $cobrancas = [];
+    foreach (array_keys($ids) as $cid) {
+        for ($offset = 0; $offset < 500; $offset += 100) {
+            $r = asaasRequest('GET', '/payments?customer=' . rawurlencode($cid) . '&limit=100&offset=' . $offset);
+            if (!$r['ok']) return ['ok' => false, 'erro' => 'O Asaas não respondeu: ' . ($r['erro'] ?? 'erro desconhecido'), 'clientes' => count($ids), 'cobrancas' => $cobrancas];
+            foreach ($r['dados']['data'] ?? [] as $p) {
+                if (!empty($p['deleted'])) continue;
+                $pid = (string)($p['id'] ?? '');
+                $nesta->execute([$pid, $vendaId]);
+                $cobrancas[] = [
+                    'id' => $pid,
+                    'valor' => (float)($p['value'] ?? 0),
+                    'vencimento' => (string)($p['dueDate'] ?? ''),
+                    'status' => (string)($p['status'] ?? ''),
+                    'parcelamento' => !empty($p['installment']),
+                    'parcela' => (int)($p['installmentNumber'] ?? 0),
+                    'link' => (string)($p['invoiceUrl'] ?? ''),
+                    'descricao' => (string)($p['description'] ?? ''),
+                    'nesta_venda' => (bool)$nesta->fetchColumn(),
+                ];
+            }
+            if (empty($r['dados']['hasMore'])) break;
+        }
+    }
+    usort($cobrancas, fn($a, $b) => strcmp($a['vencimento'], $b['vencimento']));
+    return ['ok' => true, 'erro' => '', 'clientes' => count($ids), 'cobrancas' => $cobrancas];
+}
+
 function asaasCobrancasExistentesDoCliente(string $asaasCustomerId, int $vendaId): array {
     $db = getDB();
     $deOutraVenda = $db->prepare("SELECT 1 FROM fin_lancamentos WHERE asaas_payment_id = ? AND venda_id IS NOT NULL LIMIT 1");

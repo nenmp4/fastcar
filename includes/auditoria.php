@@ -284,6 +284,8 @@ function auditoriaRotuloEvento(string $evento): string {
         'cobranca_baixa' => '💰 Baixa de cobrança (pagamento confirmado)',
         'asaas_cobranca_automatica' => '💳 Cobrança gerada no Asaas automaticamente (contrato assinado)',
         'asaas_cobranca_automatica_falhou' => '⚠️ Cobrança automática no Asaas falhou',
+        'asaas_cobranca_manual' => '💳 Cobrança gerada no Asaas (botão da venda)',
+        'asaas_cobranca_manual_falhou' => '⚠️ Gerar cobrança no Asaas falhou (botão da venda)',
         'asaas_cobrancas_canceladas' => '🚫 Cobranças canceladas no Asaas (venda cancelada)',
         'cobranca_automatica' => '🤖 Cobrança automática (WhatsApp da ouvidoria)',
         'ouvidoria_comprovante' => '🧾 Comprovante recebido na ouvidoria',

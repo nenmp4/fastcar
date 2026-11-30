@@ -423,6 +423,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $erro = $rConv['erro'];
                     if ($rConv['existentes']) $avisoAsaasExistente = true;
                 }
+                // 30/11/2026, "como podemos verificar se gerou" — todo clique
+                // fica na Auditoria, com o resultado ou o erro do Asaas.
+                auditoriaRegistrar($rConv['ok'] ? 'asaas_cobranca_manual' : 'asaas_cobranca_manual_falhou',
+                    (int)$_SESSION['admin_id'], (string)($_SESSION['admin_nome'] ?? ''), 'venda', (int)$id,
+                    $rConv['ok'] ? "{$rConv['criadas']} parcela(s) criada(s) no Asaas." : mb_substr((string)$rConv['erro'], 0, 400));
+            } elseif ($acao === 'conferir_asaas') {
+                // 30/11/2026, "como podemos verificar se gerou" — só leitura
+                // no Asaas: mostra as cobranças que existem lá pro comprador.
+                $conferenciaAsaas = asaasConferirCobrancasVenda((int)$id);
+                if (!$conferenciaAsaas['ok']) $erro = $conferenciaAsaas['erro'];
             } elseif ($acao === 'sincronizar_parcelas_asaas') {
                 // 29/11/2026, "sincronizar as parcelas" — puxa na hora o status
                 // (pago/atrasado) das parcelas desta venda no Asaas; o cron
@@ -2034,15 +2044,26 @@ function adicionarParteEntrada() {
         <?php if ($planoPeriodicidade === 'semanal'): ?>
             <p><span class="badge">📅 Parcela semanal</span></p>
         <?php endif; ?>
+        <?php
+            // 30/11/2026, "como podemos verificar se gerou" — quantas parcelas
+            // ativas estão de verdade no Asaas e quantas só no sistema.
+            $qtdNoAsaas = count(array_filter($lancamentosAtivosVenda, fn($l) => (int)$l['parcela_numero'] > 0 && $l['origem'] === 'asaas'));
+            $qtdSoSistema = count(array_filter($lancamentosAtivosVenda, fn($l) => (int)$l['parcela_numero'] > 0 && $l['origem'] !== 'asaas'));
+        ?>
+        <p>
+            <span class="badge <?= $qtdNoAsaas ? 'badge-ok' : '' ?>">🏦 No Asaas: <?= $qtdNoAsaas ?> parcela(s)</span>
+            <span class="badge <?= $qtdSoSistema ? 'badge-aviso' : '' ?>">📒 Só no sistema: <?= $qtdSoSistema ?> parcela(s)</span>
+        </p>
         <table class="tabela-oportunidades">
-            <thead><tr><th>Parcela</th><th>Vencimento</th><th>Valor</th><th>Status</th></tr></thead>
+            <thead><tr><th>Parcela</th><th>Vencimento</th><th>Valor</th><th>Status</th><th>Onde</th></tr></thead>
             <tbody>
             <?php foreach ($lancamentosVenda as $l): ?>
                 <tr>
-                    <td><?= $l['parcela_numero'] == 0 ? 'Entrada' : "{$l['parcela_numero']}/{$l['parcela_total']}" ?></td>
+                    <td><?= (int)$l['parcela_numero'] === 0 ? 'Entrada' : "{$l['parcela_numero']}/{$l['parcela_total']}" ?></td>
                     <td><?= $l['data_vencimento'] ? date('d/m/Y', strtotime($l['data_vencimento'])) : '—' ?></td>
                     <td>R$ <?= number_format((float)$l['valor'], 2, ',', '.') ?></td>
                     <td><span class="badge"><?= e($l['status']) ?></span></td>
+                    <td data-label="Onde"><?= $l['origem'] === 'asaas' ? '🏦 Asaas' : '📒 Só no sistema' ?></td>
                 </tr>
             <?php endforeach; ?>
             </tbody>
@@ -2066,6 +2087,47 @@ function adicionarParteEntrada() {
                 <button type="submit" class="chip-acao">🔄 Sincronizar parcelas com o Asaas</button>
                 <small style="display:block;margin-top:4px">Puxa agora quais parcelas já foram pagas no Asaas (o sistema também faz isso sozinho a cada 30 min).</small>
             </form>
+        <?php endif; ?>
+        <?php if ($v['etapa'] === 'vendido' && asaasConfigured()): ?>
+            <form method="post" style="margin-top:10px">
+                <?= csrfField() ?>
+                <input type="hidden" name="acao" value="conferir_asaas">
+                <button type="submit" class="chip-acao">🔎 Conferir no Asaas</button>
+                <small style="display:block;margin-top:4px">Pergunta agora ao Asaas quais cobranças existem pra esse comprador (só consulta, não muda nada).</small>
+            </form>
+        <?php endif; ?>
+        <?php if (!empty($conferenciaAsaas) && $conferenciaAsaas['ok']): ?>
+            <?php
+                $cobAtivas = array_filter($conferenciaAsaas['cobrancas'], fn($c) => !in_array($c['status'], ['REFUNDED', 'DELETED'], true));
+                $cobParcel = array_filter($cobAtivas, fn($c) => $c['parcelamento']);
+            ?>
+            <div class="alerta-info" style="margin-top:12px" id="conferencia-asaas">
+                <?php if (!$conferenciaAsaas['clientes']): ?>
+                    <b>🔎 O comprador não foi achado no Asaas</b> (pelo CPF ou pelos lançamentos) — nenhuma cobrança gerada lá.
+                <?php elseif (!$cobAtivas): ?>
+                    <b>🔎 O comprador existe no Asaas, mas não tem nenhuma cobrança</b> — nada foi gerado.
+                <?php else: ?>
+                    <b>🔎 No Asaas hoje:</b> <?= count($cobAtivas) ?> cobrança(s), <?= count($cobParcel) ?> delas de parcelamento.
+                    <?php if (!$cobParcel): ?> <b>Nenhuma parcela foi gerada lá.</b><?php endif; ?>
+                <?php endif; ?>
+            </div>
+            <?php if ($cobAtivas): ?>
+                <table class="tabela-oportunidades">
+                    <thead><tr><th>Cobrança</th><th>Vencimento</th><th>Valor</th><th>Status no Asaas</th><th>No sistema</th><th></th></tr></thead>
+                    <tbody>
+                    <?php foreach ($cobAtivas as $c): ?>
+                        <tr>
+                            <td><?= $c['parcelamento'] ? 'Parcela ' . ($c['parcela'] ?: '?') : 'Avulsa' ?><br><small><?= e(mb_substr($c['descricao'], 0, 60)) ?></small></td>
+                            <td><?= $c['vencimento'] ? date('d/m/Y', strtotime($c['vencimento'])) : '—' ?></td>
+                            <td>R$ <?= number_format($c['valor'], 2, ',', '.') ?></td>
+                            <td><?= e($c['status']) ?></td>
+                            <td><?= $c['nesta_venda'] ? '✅ ligada a esta venda' : '⚠️ não ligada' ?></td>
+                            <td><?php if ($c['link']): ?><a class="btn" href="<?= e($c['link']) ?>" target="_blank" rel="noopener">Ver no Asaas</a><?php endif; ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+            <?php endif; ?>
         <?php endif; ?>
         <?php if ($podeRefazerAsaas): ?>
             <div class="alerta-info" id="refazer-asaas" style="margin-top:14px">
