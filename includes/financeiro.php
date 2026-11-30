@@ -1197,12 +1197,20 @@ function asaasConverterParcelamentoLocalVenda(int $vendaId, bool $forcar = false
     $customerId = asaasCriarClienteSeNecessario((string)$v['comprador_nome'], (string)$v['comprador_cpf'], (string)$v['comprador_telefone'], (string)$v['comprador_email']);
     if (!$customerId) return $falha('Não foi possível criar/localizar o cliente no Asaas — confira os dados do comprador (nome/CPF) e a chave da API.');
 
+    // 30/11/2026 (venda #127): se a pasta storage/cache não tem permissão de
+    // escrita pro PHP (criada pelo root no deploy), o fopen falhava e a tela
+    // dizia "já está sendo gerada" sem ninguém gerando. Agora tenta a pasta
+    // temporária do sistema e, se nem ela abrir, segue sem a trava de arquivo
+    // (a checagem "venda já tem parcela no Asaas" logo abaixo continua valendo).
+    // A mensagem de "já está sendo gerada" só aparece quando há de fato outro
+    // pedido em andamento (flock ocupado).
     $lockDir = __DIR__ . '/../storage/cache';
     if (!is_dir($lockDir)) @mkdir($lockDir, 0775, true);
-    $lock = @fopen($lockDir . '/asaas_venda_' . $vendaId . '.lock', 'c');
-    if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
-        if ($lock) @fclose($lock);
-        return $falha('Essa cobrança já está sendo gerada (clique duplo ou outra pessoa) — aguarde e recarregue a página.');
+    $lockNome = '/asaas_venda_' . $vendaId . '.lock';
+    $lock = @fopen($lockDir . $lockNome, 'c') ?: @fopen(sys_get_temp_dir() . '/fastcar' . ltrim($lockNome, '/'), 'c');
+    if ($lock && !flock($lock, LOCK_EX | LOCK_NB)) {
+        @fclose($lock);
+        return $falha('Essa cobrança já está sendo gerada (clique duplo ou outra pessoa) — aguarde 1 minuto e recarregue a página.');
     }
     try {
         $ja = $db->prepare("SELECT COUNT(*) FROM fin_lancamentos WHERE venda_id = ? AND origem = 'asaas' AND status != 'cancelado' AND parcela_numero > 0");
@@ -1227,8 +1235,7 @@ function asaasConverterParcelamentoLocalVenda(int $vendaId, bool $forcar = false
         }
         return ['ok' => true, 'criadas' => (int)$r['criadas'], 'erro' => '', 'existentes' => false];
     } finally {
-        @flock($lock, LOCK_UN);
-        @fclose($lock);
+        if ($lock) { @flock($lock, LOCK_UN); @fclose($lock); }
     }
 }
 
