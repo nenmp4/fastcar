@@ -695,17 +695,28 @@ function finCancelarParcelasPendentesVenda(int $vendaId): array {
         ");
         $stmt->execute([$vendaId]);
         $pendentes = $stmt->fetchAll(PDO::FETCH_ASSOC);
-        if (!$pendentes) return ['canceladas' => 0];
+        if (!$pendentes) return ['canceladas' => 0, 'ids' => []];
 
         $db->prepare("
             UPDATE fin_lancamentos SET status = 'cancelado', updated_at = datetime('now','localtime')
             WHERE venda_id = ? AND status = 'pendente' AND parcela_numero > 0 AND origem != 'asaas'
         ")->execute([$vendaId]);
 
-        return ['canceladas' => count($pendentes)];
+        return ['canceladas' => count($pendentes), 'ids' => array_map('intval', array_column($pendentes, 'id'))];
     } catch (Throwable $e) {
-        return ['canceladas' => 0];
+        return ['canceladas' => 0, 'ids' => []];
     }
+}
+
+/** Volta pra 'pendente' parcelas canceladas por engano (só por id). */
+function finReativarParcelasCanceladas(array $ids): void {
+    $ids = array_values(array_filter(array_map('intval', $ids)));
+    if (!$ids) return;
+    try {
+        getDB()->prepare("UPDATE fin_lancamentos SET status = 'pendente', updated_at = datetime('now','localtime')
+            WHERE status = 'cancelado' AND id IN (" . implode(',', array_fill(0, count($ids), '?')) . ")")->execute($ids);
+        if (function_exists('finRecalcularAtrasados')) finRecalcularAtrasados();
+    } catch (Throwable $e) {}
 }
 
 function finGerarReceitaVendaAssinatura(int $vendaId, ?int $criadoPor, ?string $dataVenda = null): void {
@@ -1142,7 +1153,7 @@ function listarVendasSemCobrancaAsaas(?int $responsavelId = null, ?int $vendaId 
                -- importada do Asaas que não é de outra venda → conferir, não gerar.
                EXISTS (
                    SELECT 1 FROM fin_lancamentos la JOIN fin_asaas_clientes ac ON ac.asaas_id = la.asaas_customer_id
-                   WHERE la.origem = 'asaas' AND la.status != 'cancelado' AND (la.venda_id IS NULL OR la.venda_id = v.id)
+                   WHERE la.origem = 'asaas' AND la.status != 'cancelado' AND (la.venda_id IS NULL OR (la.venda_id = v.id AND la.parcela_numero > 0))
                      AND REPLACE(REPLACE(REPLACE(COALESCE(v.comprador_cpf, ''), '.', ''), '-', ''), '/', '') != ''
                      AND REPLACE(REPLACE(REPLACE(REPLACE(ac.cpf_cnpj, '.', ''), '-', ''), '/', ''), ' ', '')
                          = REPLACE(REPLACE(REPLACE(REPLACE(v.comprador_cpf, '.', ''), '-', ''), '/', ''), ' ', '')
@@ -1204,10 +1215,16 @@ function asaasConverterParcelamentoLocalVenda(int $vendaId, bool $forcar = false
                 . ') que não estão ligadas a outra venda — provavelmente já foi gerado direto no Asaas. Nada foi criado. '
                 . 'Confira em Financeiro → Asaas; se for mesmo outra cobrança, marque "gerar mesmo assim" e tente de novo.', true);
         }
-        finCancelarParcelasPendentesVenda($vendaId);
+        $canc = finCancelarParcelasPendentesVenda($vendaId);
         $r = asaasGerarCobrancaParceladaVenda($vendaId, $customerId, (float)$v['parcelamento_valor_parcela'], (int)$v['parcelamento_qtd_parcelas'],
             (string)$v['parcelamento_primeira_parcela_data'], "Venda #{$vendaId} — " . trim((string)$v['veiculo_marca'] . ' ' . $v['veiculo_modelo']));
-        if (!$r['ok']) return $falha('Falha ao gerar cobrança no Asaas: ' . $r['erro']);
+        if (!$r['ok']) {
+            // 30/11/2026 (venda #127): o Asaas recusou depois das parcelas locais
+            // já canceladas — a venda ficava sem parcela nenhuma. Devolve as
+            // mesmas parcelas pra 'pendente'.
+            finReativarParcelasCanceladas($canc['ids'] ?? []);
+            return $falha('Falha ao gerar cobrança no Asaas: ' . $r['erro'] . ' — as parcelas do sistema foram mantidas.');
+        }
         return ['ok' => true, 'criadas' => (int)$r['criadas'], 'erro' => '', 'existentes' => false];
     } finally {
         @flock($lock, LOCK_UN);

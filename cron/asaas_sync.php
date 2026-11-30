@@ -56,6 +56,17 @@ $rv = asaasVincularClientesAutomatico();
 foreach ($rv['vinculados'] as $vv) log_asaas_sync("Vinculado: {$vv['cliente']} → venda #{$vv['venda_id']} (por {$vv['via']}).");
 if ($rv['ambiguos']) log_asaas_sync("{$rv['ambiguos']} cliente(s) batem com mais de uma venda — vincular na mão em Financeiro → Asaas.");
 
+// 30/11/2026 — parcelamento com mais de 10 parcelas só tinha as 10 primeiras
+// gravadas (listagem do Asaas é paginada). Completa as que faltam.
+try {
+    $stF = getDB()->query("SELECT venda_id FROM fin_lancamentos WHERE origem = 'asaas' AND venda_id IS NOT NULL AND parcela_numero > 0
+        AND status != 'cancelado' GROUP BY venda_id HAVING COUNT(*) < MAX(parcela_total)");
+    foreach ($stF->fetchAll(PDO::FETCH_COLUMN) as $vid) {
+        $n = asaasCompletarParcelasVenda((int)$vid);
+        if ($n) log_asaas_sync("Venda #{$vid}: {$n} parcela(s) do Asaas que faltavam foram trazidas.");
+    }
+} catch (Throwable $e) { log_asaas_sync('Erro ao completar parcelas: ' . $e->getMessage()); }
+
 $r = asaasSincronizarPendentes(100);
 if (!$r['ok']) {
     log_asaas_sync('Erro: ' . $r['erro']);

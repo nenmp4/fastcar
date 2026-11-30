@@ -443,12 +443,69 @@ function asaasCobrancasExistentesDoCliente(string $asaasCustomerId, int $vendaId
  * — guard próprio dela, antes desta função — o comportamento não muda:
  * zero lançamentos de qualquer tipo, logo zero parcela ativa também.
  */
+/**
+ * 30/11/2026 — todas as parcelas de um parcelamento do Asaas. A listagem do
+ * Asaas devolve 10 por página por padrão: com 50 parcelas, só as 10 primeiras
+ * entravam no sistema. Pagina de 100 em 100.
+ */
+function asaasListarParcelasDoGrupo(string $installmentId): array {
+    $todas = [];
+    for ($offset = 0; $offset < 1000; $offset += 100) {
+        $r = asaasRequest('GET', '/payments?installment=' . rawurlencode($installmentId) . '&limit=100&offset=' . $offset);
+        if (!$r['ok']) break;
+        $pag = $r['dados']['data'] ?? [];
+        foreach ($pag as $p) $todas[] = $p;
+        if (empty($r['dados']['hasMore']) || !$pag) break;
+    }
+    return $todas;
+}
+
+/**
+ * 30/11/2026 — completa no sistema as parcelas do Asaas que ficaram de fora
+ * (bug das 10 por página). Acha o grupo pela 1ª parcela já gravada e insere
+ * só as que ainda não existem (dedup por asaas_payment_id). Devolve quantas.
+ */
+function asaasCompletarParcelasVenda(int $vendaId): int {
+    if (!asaasConfigured()) return 0;
+    $db = getDB();
+    $st = $db->prepare("SELECT asaas_payment_id, asaas_customer_id, parcela_total FROM fin_lancamentos
+        WHERE venda_id = ? AND origem = 'asaas' AND parcela_numero > 0 AND status != 'cancelado' AND asaas_payment_id != ''
+        ORDER BY parcela_numero LIMIT 1");
+    $st->execute([$vendaId]);
+    $um = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$um) return 0;
+    $r = asaasRequest('GET', '/payments/' . rawurlencode((string)$um['asaas_payment_id']));
+    $grupo = $r['ok'] ? (string)($r['dados']['installment'] ?? '') : '';
+    if ($grupo === '') return 0;
+    $lista = asaasListarParcelasDoGrupo($grupo);
+    if (!$lista) return 0;
+    $existe = $db->prepare("SELECT 1 FROM fin_lancamentos WHERE asaas_payment_id = ?");
+    $ins = $db->prepare("INSERT INTO fin_lancamentos
+        (tipo, descricao, valor, data_vencimento, status, venda_id, parcela_numero, parcela_total, origem, asaas_payment_id, asaas_customer_id)
+        VALUES ('receita', ?, ?, ?, ?, ?, ?, ?, 'asaas', ?, ?)");
+    $total = (int)($um['parcela_total'] ?: count($lista));
+    $novas = 0;
+    foreach ($lista as $idx => $p) {
+        $pid = (string)($p['id'] ?? '');
+        if ($pid === '') continue;
+        $existe->execute([$pid]);
+        if ($existe->fetchColumn()) continue;
+        $ins->execute([
+            (string)($p['description'] ?? ''), (float)($p['value'] ?? 0), (string)($p['dueDate'] ?? ''),
+            asaasStatusParaFin((string)($p['status'] ?? 'PENDING')), $vendaId,
+            (int)($p['installmentNumber'] ?? ($idx + 1)), $total, $pid, (string)$um['asaas_customer_id'],
+        ]);
+        $novas++;
+    }
+    return $novas;
+}
+
 function asaasGerarCobrancaParceladaVenda(int $vendaId, string $asaasCustomerId, float $valorParcela, int $numParcelas, string $primeiraParcelaData, string $descricao): array {
     if (!asaasConfigured()) return ['ok' => false, 'erro' => 'Chave da API Asaas não configurada.'];
     $db = getDB();
     $stmtParcelasAtivas = $db->prepare("
         SELECT COUNT(*) FROM fin_lancamentos
-        WHERE venda_id = ? AND status != 'cancelado' AND (parcela_numero IS NULL OR parcela_numero > 0)
+        WHERE venda_id = ? AND status != 'cancelado' AND parcela_numero > 0
     ");
     $stmtParcelasAtivas->execute([$vendaId]);
     if ((int)$stmtParcelasAtivas->fetchColumn() > 0) {
@@ -469,10 +526,8 @@ function asaasGerarCobrancaParceladaVenda(int $vendaId, string $asaasCustomerId,
     $installmentGroupId = $r['dados']['installment'] ?? null;
     $pagamentos = [$r['dados']];
     if ($installmentGroupId) {
-        $rLista = asaasRequest('GET', '/payments?installment=' . rawurlencode((string)$installmentGroupId));
-        if ($rLista['ok'] && !empty($rLista['dados']['data'])) {
-            $pagamentos = $rLista['dados']['data'];
-        }
+        $lista = asaasListarParcelasDoGrupo((string)$installmentGroupId);
+        if ($lista) $pagamentos = $lista;
     }
 
     $db = getDB();
@@ -559,7 +614,10 @@ function asaasVincularClientesAutomatico(): array {
             continue;
         }
 
-        $temParcelaAsaas = (bool)$db->query("SELECT 1 FROM fin_lancamentos WHERE venda_id = " . (int)$vendaId . " AND origem = 'asaas' AND status != 'cancelado' LIMIT 1")->fetchColumn();
+        $temParcelaAsaas = (bool)$db->query("SELECT 1 FROM fin_lancamentos WHERE venda_id = " . (int)$vendaId . " AND origem = 'asaas' AND status != 'cancelado' AND parcela_numero > 0 LIMIT 1")->fetchColumn();
+        // 30/11/2026, venda #127 — só PARCELA de verdade do Asaas (parcela_numero > 0)
+        // substitui as locais. Cobrança avulsa (ex.: Pix da entrada recebido) não
+        // conta: antes ela cancelava as 50 parcelas locais e nada ficava no lugar.
         if ($temParcelaAsaas) finCancelarParcelasPendentesVenda($vendaId);
         $vinculados[] = ['venda_id' => $vendaId, 'cliente' => $c['nome'], 'via' => $via];
     }

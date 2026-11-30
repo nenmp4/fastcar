@@ -2688,3 +2688,35 @@ foreach ($migracoes as $nome => $sql) {
         }
     }
 }
+
+// 30/11/2026, venda #127 — o vínculo automático com o Asaas cancelava as
+// parcelas locais quando o cliente só tinha a cobrança avulsa do Pix da
+// entrada (não uma parcela). A venda ficava sem parcela nenhuma. Devolve
+// pra 'pendente' o último lote de parcelas locais canceladas das vendas
+// fechadas que ficaram sem parcela ativa e foram vinculadas assim.
+try {
+    $afetadas = $db->query("
+        SELECT v.id, v.parcelamento_qtd_parcelas AS qtd FROM vendas v
+        WHERE v.etapa = 'vendido'
+          AND EXISTS (SELECT 1 FROM venda_historico h WHERE h.venda_id = v.id AND h.observacao LIKE '%vinculado automaticamente%')
+          AND NOT EXISTS (SELECT 1 FROM fin_lancamentos l WHERE l.venda_id = v.id AND l.parcela_numero > 0 AND l.status != 'cancelado')
+          AND NOT EXISTS (SELECT 1 FROM fin_lancamentos l WHERE l.venda_id = v.id AND l.origem = 'asaas' AND l.parcela_numero > 0)
+          AND EXISTS (SELECT 1 FROM fin_lancamentos l WHERE l.venda_id = v.id AND l.parcela_numero > 0 AND l.status = 'cancelado' AND COALESCE(l.origem,'') != 'asaas')
+    ")->fetchAll(PDO::FETCH_ASSOC);
+    foreach ($afetadas as $af) {
+        $ult = $db->prepare("SELECT MAX(updated_at) FROM fin_lancamentos WHERE venda_id = ? AND parcela_numero > 0 AND status = 'cancelado' AND COALESCE(origem,'') != 'asaas'");
+        $ult->execute([$af['id']]);
+        $quando = $ult->fetchColumn();
+        $up = $db->prepare("UPDATE fin_lancamentos SET status = 'pendente', updated_at = datetime('now','localtime')
+            WHERE venda_id = ? AND parcela_numero > 0 AND status = 'cancelado' AND COALESCE(origem,'') != 'asaas' AND updated_at = ?
+              AND (? IS NULL OR parcela_total = ?)");
+        $up->execute([$af['id'], $quando, $af['qtd'], $af['qtd']]);
+        if ($up->rowCount()) {
+            $db->prepare("INSERT INTO venda_historico (venda_id, etapa_anterior, etapa_nova, responsavel_id, observacao) VALUES (?, 'vendido', 'vendido', NULL, ?)")
+               ->execute([$af['id'], $up->rowCount() . " parcela(s) do sistema reativada(s) — tinham sido canceladas por engano ao vincular o cliente do Asaas (só o Pix da entrada estava lá)."]);
+            echo "✅ venda #{$af['id']}: {$up->rowCount()} parcela(s) reativada(s)\n";
+        }
+    }
+} catch (Throwable $e) {
+    echo "❌ reativar parcelas canceladas no vínculo Asaas: {$e->getMessage()}\n";
+}

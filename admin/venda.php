@@ -403,7 +403,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 // existente, é exatamente essa lacuna que este botão cobre.
                 // 29/11/2026 — núcleo único em asaasConverterParcelamentoLocalVenda()
                 // (includes/financeiro.php), também usado na geração automática.
-                $rConv = asaasConverterParcelamentoLocalVenda((int)$id, ($_POST['forcar_asaas'] ?? '') === '1');
+                // 30/11/2026, venda #127 — "recriar parcelamento e criar no Asaas":
+                // quando a venda ficou sem parcela nenhuma, o formulário manda
+                // qtd/valor/1ª data (pra ajustar antes de gerar de novo).
+                $erroRefazer = '';
+                if (isset($_POST['refazer_qtd'])) {
+                    $rqQtd = (int)$_POST['refazer_qtd'];
+                    $rqValor = valorMonetario((string)($_POST['refazer_valor'] ?? '')) ?? 0.0;
+                    $rqData = (string)($_POST['refazer_data'] ?? '');
+                    if ($rqQtd < 1 || $rqValor <= 0) $erroRefazer = 'Informe o número de parcelas e o valor de cada uma.';
+                    elseif (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $rqData) || $rqData < date('Y-m-d')) $erroRefazer = 'O vencimento da 1ª parcela precisa ser hoje ou depois — o Asaas não aceita data no passado.';
+                    else salvarParcelamentoTermosVenda((int)$id, $rqValor, $rqQtd, $rqData, 'mensal');
+                }
+                $rConv = $erroRefazer !== '' ? ['ok' => false, 'erro' => $erroRefazer, 'existentes' => false]
+                    : asaasConverterParcelamentoLocalVenda((int)$id, ($_POST['forcar_asaas'] ?? '') === '1');
                 if ($rConv['ok']) {
                     $sucesso = "Cobrança parcelada criada no Asaas — {$rConv['criadas']} parcela(s). A entrada continua como lançamento local, intocada.";
                 } else {
@@ -414,8 +427,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 // 29/11/2026, "sincronizar as parcelas" — puxa na hora o status
                 // (pago/atrasado) das parcelas desta venda no Asaas; o cron
                 // faz o mesmo sozinho a cada 30 min. Só leitura do Asaas.
+                $faltavam = asaasCompletarParcelasVenda((int)$id);
                 $rs = asaasSincronizarPendentes(100, (int)$id);
-                if ($rs['ok']) $sucesso = "Parcelas sincronizadas com o Asaas — {$rs['atualizados']} conferida(s).";
+                if ($rs['ok']) $sucesso = "Parcelas sincronizadas com o Asaas — {$rs['atualizados']} conferida(s)."
+                    . ($faltavam ? " {$faltavam} parcela(s) que estavam no Asaas e faltavam aqui foram trazidas." : '');
                 else $erro = $rs['erro'];
             } elseif ($acao === 'cancelar_parcelamento') {
                 // 02/10/2026, achado real: "contrato foi gerado mas não
@@ -2009,6 +2024,11 @@ function adicionarParteEntrada() {
         // includes/financeiro.php::finGerarPlanoParcelamentoVenda()).
         $planoPeriodicidade = $v['parcelamento_periodicidade'] ?: 'mensal';
         $podeGerarAsaasPosAssinatura = $v['etapa'] === 'vendido' && asaasConfigured() && $temParcelaLocalParaConverter && $planoPeriodicidade !== 'semanal';
+        // 30/11/2026, venda #127 — sobrou só a entrada (parcelas todas
+        // canceladas): deixa refazer as parcelas direto no Asaas.
+        $semParcelaAtiva = !array_filter($lancamentosAtivosVenda, fn($l) => (int)$l['parcela_numero'] > 0);
+        $podeRefazerAsaas = $v['etapa'] === 'vendido' && asaasConfigured() && $semParcelaAtiva && $lancamentosAtivosVenda
+            && ($v['tipo_contrato'] ?? 'venda') !== 'locacao';
     ?>
     <?php if ($lancamentosVenda): ?>
         <?php if ($planoPeriodicidade === 'semanal'): ?>
@@ -2047,7 +2067,35 @@ function adicionarParteEntrada() {
                 <small style="display:block;margin-top:4px">Puxa agora quais parcelas já foram pagas no Asaas (o sistema também faz isso sozinho a cada 30 min).</small>
             </form>
         <?php endif; ?>
-        <?php if ($v['etapa'] === 'vendido' && asaasConfigured() && $temParcelaLocalParaConverter && $planoPeriodicidade === 'semanal'): ?>
+        <?php if ($podeRefazerAsaas): ?>
+            <div class="alerta-info" id="refazer-asaas" style="margin-top:14px">
+                <b>⚠️ Essa venda está sem parcelas</b> — só a entrada continua ativa. Confira os números e gere as parcelas direto no Asaas
+                (o comprador paga por boleto/Pix/cartão). A entrada não é mexida.
+            </div>
+            <form method="post" onsubmit="return confirmarAcao(this, 'Gerar as parcelas no Asaas com esses números? O comprador passa a receber a cobrança.')">
+                <?= csrfField() ?>
+                <input type="hidden" name="acao" value="gerar_asaas_pos_assinatura">
+                <div class="grid-2">
+                    <div>
+                        <label>Número de parcelas</label>
+                        <input type="number" name="refazer_qtd" min="1" required value="<?= e((string)($v['parcelamento_qtd_parcelas'] ?: '')) ?>">
+                        <label>Valor de cada parcela (R$)</label>
+                        <input type="text" name="refazer_valor" inputmode="decimal" required value="<?= e($v['parcelamento_valor_parcela'] ? number_format((float)$v['parcelamento_valor_parcela'], 2, ',', '.') : '') ?>">
+                    </div>
+                    <div>
+                        <label>Vencimento da 1ª parcela</label>
+                        <?php $rqData = (string)($v['parcelamento_primeira_parcela_data'] ?? ''); if ($rqData < date('Y-m-d')) $rqData = ''; ?>
+                        <input type="date" name="refazer_data" required min="<?= date('Y-m-d') ?>" value="<?= e($rqData) ?>">
+                        <small>Hoje ou depois — o Asaas não aceita data no passado.</small>
+                    </div>
+                </div>
+                <?php if (!empty($avisoAsaasExistente)): ?>
+                    <label style="display:flex;gap:8px;align-items:flex-start;margin:8px 0"><input type="checkbox" name="forcar_asaas" value="1" style="width:auto;min-width:22px;min-height:22px">
+                        <span>Conferi no Asaas: as cobranças que já existem são de outra coisa — <b>gerar mesmo assim</b>.</span></label>
+                <?php endif; ?>
+                <button type="submit">💳 Gerar parcelas no Asaas</button>
+            </form>
+        <?php elseif ($v['etapa'] === 'vendido' && asaasConfigured() && $temParcelaLocalParaConverter && $planoPeriodicidade === 'semanal'): ?>
             <p style="margin-top:14px">
                 <small>⚠️ Esse plano é semanal — o Asaas só sabe cobrar com cadência mensal
                    (`installmentCount`), então essa conversão fica indisponível. O plano continua
@@ -2062,6 +2110,13 @@ function adicionarParteEntrada() {
             <form method="post" onsubmit="return confirmarAcao(this, 'Gerar cobrança real no Asaas? Isso cancela as parcelas locais ainda pendentes e recria as mesmas como cobrança de verdade (boleto/Pix/cartão) no Asaas. A entrada continua local, intocada.')">
                 <?= csrfField() ?>
                 <input type="hidden" name="acao" value="gerar_asaas_pos_assinatura">
+                <?php if ((string)($v['parcelamento_primeira_parcela_data'] ?? '') < date('Y-m-d')): ?>
+                    <p class="alerta-info" style="margin:8px 0">A 1ª parcela do plano (<?= $v['parcelamento_primeira_parcela_data'] ? date('d/m/Y', strtotime($v['parcelamento_primeira_parcela_data'])) : '—' ?>) já passou — o Asaas não aceita data no passado. Escolha a nova data:</p>
+                    <input type="hidden" name="refazer_qtd" value="<?= e((string)($v['parcelamento_qtd_parcelas'] ?: '')) ?>">
+                    <input type="hidden" name="refazer_valor" value="<?= e($v['parcelamento_valor_parcela'] ? number_format((float)$v['parcelamento_valor_parcela'], 2, ',', '.') : '') ?>">
+                    <label>Vencimento da 1ª parcela no Asaas</label>
+                    <input type="date" name="refazer_data" required min="<?= date('Y-m-d') ?>" style="max-width:240px">
+                <?php endif; ?>
                 <?php if (!empty($avisoAsaasExistente)): ?>
                     <label style="display:flex;gap:8px;align-items:flex-start;margin:8px 0"><input type="checkbox" name="forcar_asaas" value="1" style="width:auto;min-width:22px;min-height:22px">
                         <span>Conferi no Asaas: as cobranças que já existem são de outra coisa — <b>gerar mesmo assim</b>.</span></label>
