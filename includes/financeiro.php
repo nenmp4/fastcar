@@ -672,6 +672,51 @@ function finCancelarLancamentosPendentesVenda(int $vendaId): array {
 }
 
 /**
+ * 30/11/2026, venda #127 ("tem bater com que pagou no Asaas") — o Pix da
+ * entrada recebido no Asaas entra como cobrança avulsa (origem 'asaas', sem
+ * número de parcela) E a entrada já estava lançada no sistema (parcelamento
+ * local) → o mesmo dinheiro aparecia 2x. Para cada cobrança avulsa do Asaas
+ * da venda, cancela (nunca apaga) UMA entrada do sistema de MESMO valor e
+ * anota o motivo; a do Asaas passa a ser a entrada (parcela_numero = 0).
+ * Entrada de valor diferente nunca é tocada (pode ser outra parte paga no
+ * C6/espécie). Idempotente. Devolve quantas foram conciliadas.
+ */
+function finConciliarEntradaComAsaas(int $vendaId): int {
+    try {
+        $db = getDB();
+        $st = $db->prepare("SELECT id, valor, asaas_payment_id FROM fin_lancamentos
+            WHERE venda_id = ? AND origem = 'asaas' AND tipo = 'receita' AND COALESCE(parcela_numero, 0) = 0
+              AND status != 'cancelado' ORDER BY id");
+        $st->execute([$vendaId]);
+        $asaas = $st->fetchAll(PDO::FETCH_ASSOC);
+        if (!$asaas) return 0;
+        $n = 0;
+        foreach ($asaas as $a) {
+            // Já conciliada antes (alguma entrada local cancelada citando esta cobrança)?
+            $ja = $db->prepare("SELECT 1 FROM fin_lancamentos WHERE venda_id = ? AND COALESCE(origem,'') != 'asaas' AND parcela_numero = 0
+                AND status = 'cancelado' AND observacoes LIKE ? LIMIT 1");
+            $ja->execute([$vendaId, '%conciliada com o Asaas (' . $a['asaas_payment_id'] . ')%']);
+            if ($ja->fetchColumn()) continue;
+            $loc = $db->prepare("SELECT id FROM fin_lancamentos WHERE venda_id = ? AND COALESCE(origem,'') != 'asaas' AND tipo = 'receita'
+                AND parcela_numero = 0 AND status != 'cancelado' AND ABS(valor - ?) < 0.01 ORDER BY id LIMIT 1");
+            $loc->execute([$vendaId, (float)$a['valor']]);
+            $idLocal = (int)$loc->fetchColumn();
+            if (!$idLocal) continue;
+            $nota = "\n[" . date('d/m/Y H:i') . "] Cancelada: entrada conciliada com o Asaas (" . $a['asaas_payment_id'] . ") — mesmo valor, não conta 2x.";
+            $db->prepare("UPDATE fin_lancamentos SET status = 'cancelado', observacoes = COALESCE(observacoes,'') || ?, updated_at = datetime('now','localtime') WHERE id = ?")
+               ->execute([$nota, $idLocal]);
+            $db->prepare("UPDATE fin_lancamentos SET parcela_numero = 0 WHERE id = ? AND parcela_numero IS NULL")->execute([(int)$a['id']]);
+            $db->prepare("INSERT INTO venda_historico (venda_id, etapa_anterior, etapa_nova, responsavel_id, observacao) VALUES (?, 'vendido', 'vendido', NULL, ?)")
+               ->execute([$vendaId, 'Entrada de R$ ' . number_format((float)$a['valor'], 2, ',', '.') . ' conciliada com o Pix recebido no Asaas — a entrada repetida do sistema foi cancelada.']);
+            $n++;
+        }
+        return $n;
+    } catch (Throwable $e) {
+        return 0;
+    }
+}
+
+/**
  * Cancela só as PARCELAS pendentes de uma venda (parcela_numero > 0),
  * nunca a entrada (parcela_numero = 0) — 06/10/2026, "aparecer botão de
  * gerar parcelamentos no assas depois que contrato tiver assinado": passo

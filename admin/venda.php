@@ -439,8 +439,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 // faz o mesmo sozinho a cada 30 min. Só leitura do Asaas.
                 $faltavam = asaasCompletarParcelasVenda((int)$id);
                 $rs = asaasSincronizarPendentes(100, (int)$id);
+                $conciliadas = finConciliarEntradaComAsaas((int)$id);
                 if ($rs['ok']) $sucesso = "Parcelas sincronizadas com o Asaas — {$rs['atualizados']} conferida(s)."
-                    . ($faltavam ? " {$faltavam} parcela(s) que estavam no Asaas e faltavam aqui foram trazidas." : '');
+                    . ($faltavam ? " {$faltavam} parcela(s) que estavam no Asaas e faltavam aqui foram trazidas." : '')
+                    . ($conciliadas ? " {$conciliadas} entrada(s) repetida(s) conciliada(s) com o Pix do Asaas." : '');
                 else $erro = $rs['erro'];
             } elseif ($acao === 'cancelar_parcelamento') {
                 // 02/10/2026, achado real: "contrato foi gerado mas não

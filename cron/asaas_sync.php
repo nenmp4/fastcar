@@ -74,6 +74,15 @@ if (!$r['ok']) {
     log_asaas_sync("{$r['atualizados']} cobrança(s) resincronizada(s).");
 }
 
+// 30/11/2026 — Pix da entrada recebido no Asaas x entrada lançada no sistema (não contar 2x).
+require_once ROOT . '/includes/financeiro.php';
+try {
+    foreach (getDB()->query("SELECT DISTINCT venda_id FROM fin_lancamentos WHERE origem = 'asaas' AND venda_id IS NOT NULL AND COALESCE(parcela_numero,0) = 0 AND status != 'cancelado'")->fetchAll(PDO::FETCH_COLUMN) as $vid) {
+        $n = finConciliarEntradaComAsaas((int)$vid);
+        if ($n) log_asaas_sync("Venda #{$vid}: {$n} entrada(s) conciliada(s) com o Pix do Asaas.");
+    }
+} catch (Throwable $e) { log_asaas_sync('Erro ao conciliar entrada: ' . $e->getMessage()); }
+
 // 07/11/2026 — comissão do vendedor sobre a entrada já paga (aguardando aprovação).
 require_once ROOT . '/includes/financeiro.php';
 finSincronizarComissoesVendas();
