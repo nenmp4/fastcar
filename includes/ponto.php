@@ -28,12 +28,23 @@ function pontoRegistrarEntrada(int $usuarioId): void {
         $hoje = date('Y-m-d');
         $db->prepare("INSERT OR IGNORE INTO ponto_registros (usuario_id, data) VALUES (?, ?)")->execute([$usuarioId, $hoje]);
         $ip = function_exists('auditoriaClienteIp') ? auditoriaClienteIp() : (string)($_SERVER['REMOTE_ADDR'] ?? '');
-        $db->prepare("UPDATE ponto_registros SET entrada = datetime('now','localtime'), ip_entrada = ?,
+        $stE = $db->prepare("UPDATE ponto_registros SET entrada = datetime('now','localtime'), ip_entrada = ?,
                 ultima_atividade = datetime('now','localtime'), updated_at = datetime('now','localtime')
-            WHERE usuario_id = ? AND data = ? AND entrada IS NULL")->execute([$ip, $usuarioId, $hoje]);
+            WHERE usuario_id = ? AND data = ? AND entrada IS NULL");
+        $stE->execute([$ip, $usuarioId, $hoje]);
+        // 1º acesso do dia de quem já está 🟢 na fila: divide os leads de hoje ainda não atendidos.
+        if ($stE->rowCount() === 1) pontoDividirLeadsAoEntrar($usuarioId, 'chegou no sistema');
     } catch (Throwable $e) {
         // ponto nunca trava o login
     }
+}
+
+/** Divide os leads de hoje com quem acabou de entrar (includes/fila_leads.php). Nunca trava o ponto. */
+function pontoDividirLeadsAoEntrar(int $usuarioId, string $motivo): void {
+    try {
+        require_once __DIR__ . '/fila_leads.php';
+        equalizarLeadsDoDiaParaConsultor($usuarioId, $motivo);
+    } catch (Throwable $e) {}
 }
 
 /** Chamado em toda página do admin (via _bootstrap): entrada do dia + última atividade (com intervalo). */
@@ -108,6 +119,7 @@ function pontoDesmarcarFalta(int $usuarioId, string $data): void {
             $perfil = (string)$db->query("SELECT perfil FROM usuarios WHERE id = " . (int)$usuarioId)->fetchColumn();
             if (in_array($perfil, ['consultor', 'vendedor'], true) && (!function_exists('filaDentroExpediente') || filaDentroExpediente())) {
                 $db->prepare("UPDATE usuarios SET disponivel = 1 WHERE id = ? AND bloqueado = 0")->execute([$usuarioId]);
+                if ($perfil === 'consultor') pontoDividirLeadsAoEntrar($usuarioId, 'falta desfeita');
             }
         } catch (Throwable $e) {}
     }

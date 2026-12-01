@@ -515,7 +515,109 @@ function alternarDisponibilidade(int $usuarioId): array {
     }
 
     $db->prepare("UPDATE usuarios SET disponivel = ? WHERE id = ?")->execute([$novo, $usuarioId]);
-    return ['ok' => true, 'disponivel' => (bool)$novo];
+    $divididos = $novo === 1 ? equalizarLeadsDoDiaParaConsultor($usuarioId, 'entrou na fila') : 0;
+    return ['ok' => true, 'disponivel' => (bool)$novo, 'divididos' => $divididos];
+}
+
+/**
+ * 01/12/2026, "Anderson e Endriks chegaram primeiro, depois Jéssica entrou —
+ * tinha 20 leads, só chegou 2 pra ela" (confirmado: dividir sozinho). O
+ * rodízio só decide quem recebe o lead NOVO; o que chegou antes de alguém
+ * entrar ficava pra sempre com quem já estava. Quando um consultor entra na
+ * fila (1º acesso do dia, liga o 🟢 ou tem a falta desfeita), puxa pra ele
+ * leads de HOJE ainda não atendidos dos outros disponíveis, sempre de quem
+ * tem mais leads de hoje, até ficar parelho (diferença ≤ 1).
+ *
+ * Nunca move: lead de outro dia, etapa a partir de 'atendimento', lead cujo
+ * cliente já recebeu o telefone do consultor (consultor_tel_enviado_em) nem
+ * lead em que alguém da equipe já mandou mensagem pela caixa. Não olha o teto
+ * (igual ao "⚖️ Equalizar"). Grava histórico em cada um e avisa no sino.
+ * Best-effort: nunca lança. Retorna quantos leads vieram.
+ */
+function equalizarLeadsDoDiaParaConsultor(int $usuarioId, string $motivo): int {
+    try {
+        $db = getDB();
+        $st = $db->prepare("SELECT id, nome, perfil, disponivel, bloqueado, plantao_fim_expediente, faltou_em FROM usuarios WHERE id = ?");
+        $st->execute([$usuarioId]);
+        $u = $st->fetch();
+        if (!$u || $u['perfil'] !== 'consultor' || (int)$u['disponivel'] !== 1 || (int)$u['bloqueado'] === 1
+            || (int)$u['plantao_fim_expediente'] === 1 || ($u['faltou_em'] ?? '') === date('Y-m-d')
+            || !filaDentroExpediente()) {
+            return 0;
+        }
+
+        $sqlHoje = "SELECT COUNT(*) FROM oportunidades WHERE responsavel_id = ? AND date(created_at) = date('now','localtime')";
+        $stHoje = $db->prepare($sqlHoje);
+        $stHoje->execute([$usuarioId]);
+        $minha = (int)$stHoje->fetchColumn();
+
+        $doadores = [];
+        $nomes = [];
+        foreach ($db->query("SELECT id, nome FROM usuarios WHERE perfil = 'consultor' AND bloqueado = 0
+                AND disponivel = 1 AND plantao_fim_expediente = 0 AND id != " . (int)$usuarioId)->fetchAll() as $d) {
+            $stHoje->execute([(int)$d['id']]);
+            $doadores[(int)$d['id']] = (int)$stHoje->fetchColumn();
+            $nomes[(int)$d['id']] = $d['nome'];
+        }
+        if (!$doadores) return 0;
+
+        $etapasPh = implode(',', array_fill(0, count(FILA_LEADS_ETAPAS_NAO_TOCADAS), '?'));
+        $stCand = $db->prepare("
+            SELECT o.id, o.etapa FROM oportunidades o
+            JOIN clientes c ON c.id = o.cliente_id
+            WHERE o.responsavel_id = ? AND o.etapa IN ({$etapasPh})
+              AND date(o.created_at) = date('now','localtime')
+              AND o.consultor_tel_enviado_em IS NULL
+              AND NOT EXISTS (SELECT 1 FROM whatsapp_mensagens m
+                              WHERE m.telefone = c.telefone AND m.direcao = 'out' AND m.usuario_id IS NOT NULL)
+            ORDER BY o.created_at DESC, o.id DESC LIMIT 1
+        ");
+        $stMove = $db->prepare("UPDATE oportunidades SET responsavel_id = ? WHERE id = ? AND responsavel_id = ?");
+        $stHist = $db->prepare("INSERT INTO oportunidade_historico (oportunidade_id, etapa_anterior, etapa_nova, observacao, responsavel_id)
+            VALUES (?, ?, ?, ?, ?)");
+
+        $movidas = 0;
+        $limite = array_sum($doadores) + 1;
+        for ($i = 0; $i < $limite && $doadores; $i++) {
+            $maior = max($doadores);
+            if ($maior - $minha <= 1) break;
+            $doadorId = array_search($maior, $doadores, true);
+            $stCand->execute(array_merge([$doadorId], FILA_LEADS_ETAPAS_NAO_TOCADAS));
+            $op = $stCand->fetch();
+            $stCand->closeCursor();
+            if (!$op) { unset($doadores[$doadorId]); continue; } // nada movível com ele — tenta o próximo
+            $db->beginTransaction();
+            try {
+                $stMove->execute([$usuarioId, $op['id'], $doadorId]);
+                if ($stMove->rowCount() === 1) {
+                    $stHist->execute([$op['id'], $op['etapa'], $op['etapa'],
+                        "Divisão automática da fila ({$motivo}): de {$nomes[$doadorId]} para {$u['nome']}", $usuarioId]);
+                }
+                $db->commit();
+            } catch (Throwable $e) {
+                $db->rollBack();
+                break;
+            }
+            if ($stMove->rowCount() === 1) {
+                $doadores[$doadorId]--;
+                $minha++;
+                $movidas++;
+            }
+        }
+
+        if ($movidas > 0) {
+            try {
+                require_once __DIR__ . '/notificacoes.php';
+                criarNotificacao($usuarioId, 'leads_transferidos',
+                    "🔁 {$movidas} lead(s) de hoje divididos com você",
+                    'Você entrou na fila e recebeu leads de hoje que ainda ninguém tinha atendido.',
+                    '/admin/index.php');
+            } catch (Throwable $e) {}
+        }
+        return $movidas;
+    } catch (Throwable $e) {
+        return 0;
+    }
 }
 
 /** Marca/desmarca um usuário como plantão de fim de expediente (super_admin). */
