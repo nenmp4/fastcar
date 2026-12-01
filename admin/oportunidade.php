@@ -12,7 +12,7 @@ $db = getDB();
 $id = (int)($_GET['id'] ?? 0);
 
 $stmtOp = $db->prepare("
-    SELECT o.*, c.nome AS cliente_nome, c.telefone AS cliente_telefone, c.email AS cliente_email,
+    SELECT o.*, c.nome AS cliente_nome, c.telefone AS cliente_telefone, c.email AS cliente_email, c.cpf AS cliente_cpf,
            c.cidade, c.estado, c.canal_origem, c.campanha_origem, c.anuncio_origem,
            c.origem_ad_id_last, c.origem_atualizada_em
     FROM oportunidades o
@@ -752,7 +752,7 @@ $linkDocumentos = rtrim(getConfig('app_base_url') ?: (($_SERVER['HTTPS'] ?? '') 
     <?php endif; ?>
 </div>
 
-<div class="card" data-aba="👤 Cliente">
+<div class="card" data-passo="1" data-aba="👤 Cliente">
     <h3>👤 Dados do cliente</h3>
     <div class="grid-2">
         <div>
@@ -815,7 +815,7 @@ $linkDocumentos = rtrim(getConfig('app_base_url') ?: (($_SERVER['HTTPS'] ?? '') 
     <?php endif; ?>
 </div>
 
-<div class="card" data-aba="🚗 Veículo">
+<div class="card" data-passo="2" data-aba="🚗 Veículo">
     <h3>Dados do veículo <small>(marca é conferida contra a lista oficial da FIPE ao salvar)</small>
         <?php if (($_SESSION['admin_perfil'] ?? '') === 'super_admin'): ?><a class="btn" style="float:right;margin:0;font-size:13px" href="/admin/veiculo_historico.php?id=<?= (int)$op['id'] ?>" title="Tudo que aconteceu com este carro (compra, vistorias, vendas, contratos)">⚙️ Histórico do veículo</a><?php endif; ?></h3>
     <?php if ($op['etapa'] === 'fechado' && !$compraTravada && ($_SESSION['admin_perfil'] ?? '') !== 'supervisor'): ?>
@@ -947,7 +947,7 @@ $linkDocumentos = rtrim(getConfig('app_base_url') ?: (($_SERVER['HTTPS'] ?? '') 
 </div>
 
 <?php if (zapcarAtivo()): ?>
-<div class="card" data-aba="🚗 Veículo" id="zapcar-card">
+<div class="card" data-passo="2" data-aba="🚗 Veículo" id="zapcar-card">
     <h3>🔎 Consulta veicular (ZapCar) — <?= e($zapcarServicoNomeAtivo) ?></h3>
     <p><small>22/09/2026 — consulta paga (desconta do saldo da conta ZapCar): restrições, débitos, sinistro, leilão
        e gravame pela placa oficial, direto na base. Ajuda a avaliar o veículo antes de fechar a compra — nunca
@@ -965,7 +965,7 @@ $linkDocumentos = rtrim(getConfig('app_base_url') ?: (($_SERVER['HTTPS'] ?? '') 
 </div>
 <?php endif; ?>
 
-<div class="card" data-aba="📝 Contrato">
+<div class="card" data-passo="3" data-aba="📝 Contrato">
     <h3>📝 Financiamento e contrato de compra</h3>
     <p><small>Esses dados alimentam o Quadro-Resumo do contrato-mestre de compra (includes/contratos_pdf.php) — o
        consultor confirma com o cliente antes de gerar, a IA/sistema nunca preenche isso sozinho.</small></p>
@@ -1248,7 +1248,7 @@ $linkDocumentos = rtrim(getConfig('app_base_url') ?: (($_SERVER['HTTPS'] ?? '') 
     <?php endif; ?>
 </div>
 
-<div class="card" data-aba="📎 Documentos">
+<div class="card" data-passo="4" data-aba="📎 Documentos">
     <h3>📎 Documentos</h3>
     <p><small>O cliente sobe CNH, comprovante de endereço e contrato de financiamento sozinho, sem login, num wizard
        passo a passo pelo link abaixo — a cada envio a IA lê o documento e pré-preenche nome/CPF/endereço/dados do
@@ -1350,7 +1350,7 @@ $linkDocumentos = rtrim(getConfig('app_base_url') ?: (($_SERVER['HTTPS'] ?? '') 
     </form>
 </div>
 
-<div class="grid-2" data-aba="📅 Andamento">
+<div class="grid-2" data-passo="6" data-aba="📅 Andamento">
     <div class="card">
         <h3>Próxima ação</h3>
         <form method="post">
@@ -1426,7 +1426,7 @@ $linkDocumentos = rtrim(getConfig('app_base_url') ?: (($_SERVER['HTTPS'] ?? '') 
 </div>
 
 <?php if ($op['etapa'] === 'fechado'): ?>
-<div class="card" data-aba="📅 Andamento">
+<div class="card" data-passo="6" data-aba="📅 Andamento">
     <h3>📋 Pendências pós-venda</h3>
     <p><small>Pasta fechada, mas pode sobrar pendência operacional (ex: quitação de financiamento junto ao banco,
        transferência do veículo) — fica registrada aqui, separada do funil comercial que já encerrou.</small></p>
@@ -1485,7 +1485,7 @@ $linkDocumentos = rtrim(getConfig('app_base_url') ?: (($_SERVER['HTTPS'] ?? '') 
 </div>
 <?php endif; ?>
 
-<div class="card" data-aba="📅 Andamento">
+<div class="card" data-passo="6" data-aba="📅 Andamento">
     <h3>Histórico de etapas</h3>
     <?php if (!$historico): ?>
         <p><small>Sem histórico ainda.</small></p>
@@ -1499,7 +1499,7 @@ $linkDocumentos = rtrim(getConfig('app_base_url') ?: (($_SERVER['HTTPS'] ?? '') 
     <?php endforeach; ?>
 </div>
 
-<div class="card" data-aba="💬 Conversa">
+<div class="card" data-passo="7" data-aba="💬 Conversa">
     <h3>Conversa (últimas <?= count($mensagens) ?> mensagens)
         <a href="/admin/whatsapp_inbox.php?telefone=<?= e($op['cliente_telefone']) ?>" style="font-size:13px;font-weight:600">💬 Abrir no WhatsApp Box →</a>
     </h3>
@@ -1934,7 +1934,7 @@ $linkDocumentos = rtrim(getConfig('app_base_url') ?: (($_SERVER['HTTPS'] ?? '') 
 </script>
 
 <?php $despesasOp = finListarDespesasOperacionais($id); ?>
-<div class="card" data-aba="📝 Contrato">
+<div class="card" data-passo="3" data-aba="📝 Contrato">
     <h3>💸 Despesas operacionais</h3>
     <p><small>Pagou a puxada, despachante ou outra despesa deste veículo? Suba o comprovante — o valor é lido automaticamente e vai <strong>pendente</strong> pro financeiro conferir e aprovar.</small></p>
     <?php if ($despesasOp): ?>
@@ -1975,7 +1975,7 @@ $linkDocumentos = rtrim(getConfig('app_base_url') ?: (($_SERVER['HTTPS'] ?? '') 
     <?php endif; ?>
 </div>
 
-<div class="card" data-aba="🚗 Veículo">
+<div class="card" data-passo="5" data-aba="🚗 Veículo">
     <h3>🔍 Checklist de vistoria do veículo</h3>
     <?php if ($op['etapa'] === 'presencial' && !array_filter($avaliacoesVeiculo, fn($a) => $a['tipo'] === 'compra')): ?>
         <div class="alerta-info">📢 Cliente já trouxe o veículo pra avaliação? Registre uma vistoria de recebimento abaixo antes de fechar o negócio.</div>
@@ -2038,6 +2038,7 @@ $linkDocumentos = rtrim(getConfig('app_base_url') ?: (($_SERVER['HTTPS'] ?? '') 
 
 </main>
 <?php include __DIR__ . '/_abas.php'; ?>
+<?php include __DIR__ . '/_wizard_compra.php'; ?>
 <script>
 // 26/09/2026, "permita copia link para enviar sem depender da instância
 // pois estamos com problemas" — botão "📋 Copiar link" ao lado de todo
