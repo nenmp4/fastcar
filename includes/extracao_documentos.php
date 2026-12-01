@@ -24,6 +24,7 @@
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/documentos.php';
 require_once __DIR__ . '/gemini.php';
+require_once __DIR__ . '/extracao_local.php';
 
 /**
  * 1 prompt por tipo de documento — pede só os campos que fazem sentido
@@ -138,6 +139,30 @@ function extracaoDocumentoPrompt(string $tipo): string {
  * principal).
  */
 function extrairDadosDocumentoComIA(string $tipo, array $arquivo): array {
+    // 01/12/2026 — fallback sem IA (includes/extracao_local.php): se a IA
+    // falhar/não tiver chave, ou deixar CPF/placa/RENAVAM/chassi/ano/registro
+    // vazio, lê o texto do PDF e preenche só esses campos (conferidos por
+    // regra fixa). Foto não tem texto: aí só a IA lê.
+    $ia = _extrairDadosDocumentoGemini($tipo, $arquivo);
+    try {
+        $local = extrairDadosDocumentoSemIA($tipo, $arquivo);
+    } catch (Throwable $e) {
+        $local = [];
+    }
+    if (!$local) return $ia;
+    if (!$ia) {
+        $temAlgo = !$local['_documento_correto'];
+        foreach ($local as $k => $v) if ($k[0] !== '_' && $v !== '') $temAlgo = true;
+        return $temAlgo ? $local : [];
+    }
+    if (!$ia['_documento_correto']) return $ia;
+    foreach ($local as $k => $v) {
+        if ($k[0] !== '_' && $v !== '' && ($ia[$k] ?? '') === '') $ia[$k] = $v;
+    }
+    return $ia;
+}
+
+function _extrairDadosDocumentoGemini(string $tipo, array $arquivo): array {
     $campos = EXTRACAO_DOCUMENTO_CAMPOS[$tipo] ?? [];
     if (!$campos) return [];
     // 09/11/2026 — upload subiu pra 40MB; o Gemini só aceita mídia inline até

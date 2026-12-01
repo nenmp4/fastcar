@@ -36,10 +36,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !validateCSRF($_POST['csrf_token'] 
     exit;
 }
 
-if (!getConfig('gemini_api_key')) {
-    echo json_encode(['ok' => false, 'erro' => 'Chave da API Gemini não configurada — configure em Configurações → IA pra usar essa leitura automática.']);
-    exit;
-}
+// Sem chave da IA ainda dá pra ler CRLV-e em PDF (fallback sem IA, includes/extracao_local.php).
 
 $arquivo = $_FILES['crlv'] ?? null;
 if (!$arquivo || ($arquivo['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
@@ -66,7 +63,7 @@ $dados = extrairDadosDocumentoComIA('crlv', [
 ]);
 
 if (!$dados) {
-    echo json_encode(['ok' => false, 'erro' => 'Não deu pra ler o documento agora (IA fora do ar ou não conseguiu extrair nada) — preencha manualmente.']);
+    echo json_encode(['ok' => false, 'erro' => 'Não deu pra ler o documento agora (IA fora do ar e o arquivo não tem texto legível) — preencha manualmente.']);
     exit;
 }
 

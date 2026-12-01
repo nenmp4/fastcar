@@ -308,7 +308,7 @@ function aplicarDadosExtraidosDocumentoVenda(int $vendaId, array $dados): void {
  */
 function preencherCompradorPelosDocumentos(int $vendaId): array {
     require_once __DIR__ . '/extracao_documentos.php';
-    if (!getConfig('gemini_api_key')) return ['ok' => false, 'erro' => 'IA (Gemini) não configurada em Configurações — não dá pra ler os documentos.'];
+    // Sem chave da IA ainda lê CPF/registro de PDF com texto (fallback sem IA).
     $db = getDB();
     $docs = listarDocumentosVenda($vendaId);
     $antes = $db->prepare("SELECT comprador_nome, comprador_cpf, comprador_rg, comprador_cnh, comprador_endereco FROM vendas WHERE id = ?");
