@@ -261,6 +261,7 @@ function auditoriaRotuloEvento(string $evento): string {
         'usuario_desbloqueado' => '✅ Usuário desbloqueado',
         'configuracoes_acesso_alterado' => '🔒 Acesso à tela de Configurações alterado',
         'usuario_tentativas_liberadas' => '🔓 Bloqueio temporário de login liberado antes do prazo',
+        'fila_distribuicao_desfeita' => '↩️ Distribuição da fila desfeita',
         'usuario_senha_redefinida' => '🔑 Senha redefinida',
         'recuperacao_senha_solicitada' => '✉️ Link de recuperação de senha enviado',
         'conversa_excluida' => '🗑️ Conversa WhatsApp excluída',

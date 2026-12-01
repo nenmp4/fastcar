@@ -874,3 +874,86 @@ function desmarcarConsultorFaltou(int $usuarioId): void {
     $db = getDB();
     $db->prepare("UPDATE usuarios SET faltou_em = NULL WHERE id = ?")->execute([$usuarioId]);
 }
+
+/**
+ * Desfazer distribuição (01/12/2026, "preciso desfazer" / "voltar" depois de
+ * clicar Redistribuir/Equalizar). Lê o histórico das movimentações automáticas
+ * da fila (redistribuição, equalização, divisão ao entrar na fila) feitas nas
+ * últimas $minutos e devolve cada lead pra quem tinha ANTES da 1ª movimentação
+ * da janela. Só mexe se o lead ainda está com quem recebeu por último (ninguém
+ * trocou depois) e ainda não foi atendido. $aplicar=false só lista (prévia).
+ */
+function desfazerDistribuicaoFila(int $minutos, bool $aplicar, int $executadoPor): array {
+    $db = getDB();
+    $minutos = max(5, min(1440, $minutos));
+    $st = $db->prepare("
+        SELECT h.id, h.oportunidade_id, h.observacao, h.created_at
+        FROM oportunidade_historico h
+        WHERE h.created_at >= datetime('now', 'localtime', ?)
+          AND (h.observacao LIKE 'Redistribuição automática da fila:%'
+            OR h.observacao LIKE 'Equalização automática da fila:%'
+            OR h.observacao LIKE 'Divisão automática da fila (%')
+        ORDER BY h.oportunidade_id, h.id
+    ");
+    $st->execute(['-' . $minutos . ' minutes']);
+    $porOp = [];
+    foreach ($st->fetchAll() as $h) {
+        $porOp[(int)$h['oportunidade_id']][] = $h;
+    }
+
+    $ids = [];
+    foreach ($db->query("SELECT id, nome FROM usuarios")->fetchAll() as $u) $ids[$u['nome']] = (int)$u['id'];
+
+    $parse = function (string $obs): ?array {
+        if (preg_match('/: atribuído a (.+) \(estava sem responsável\)$/u', $obs, $m)) return ['de' => null, 'para' => $m[1]];
+        if (preg_match('/: de (.+) para (.+?)(?: \([^()]*\))?$/u', $obs, $m)) return ['de' => $m[1], 'para' => $m[2]];
+        return null;
+    };
+
+    $stOp = $db->prepare("SELECT o.id, o.etapa, o.responsavel_id, c.nome AS cliente_nome FROM oportunidades o JOIN clientes c ON c.id = o.cliente_id WHERE o.id = ?");
+    $itens = [];
+    $pulados = [];
+    foreach ($porOp as $opId => $hist) {
+        $primeiro = $parse($hist[0]['observacao']);
+        $ultimo = $parse(end($hist)['observacao']);
+        if (!$primeiro || !$ultimo) continue;
+        $stOp->execute([$opId]);
+        $op = $stOp->fetch();
+        if (!$op) continue;
+        $paraId = $ids[$ultimo['para']] ?? null;
+        $deId = $primeiro['de'] === null ? null : ($ids[$primeiro['de']] ?? -1);
+        $item = ['oportunidade_id' => $opId, 'cliente_nome' => $op['cliente_nome'],
+                 'de' => $ultimo['para'], 'para' => $primeiro['de'] ?? '(sem responsável)',
+                 'de_id' => $paraId, 'para_id' => $deId];
+        if ($deId === -1) { $item['motivo'] = 'consultor antigo não encontrado'; $pulados[] = $item; continue; }
+        if ((int)$op['responsavel_id'] !== (int)$paraId) { $item['motivo'] = 'já trocou de responsável depois'; $pulados[] = $item; continue; }
+        if (!in_array($op['etapa'], FILA_LEADS_ETAPAS_NAO_TOCADAS, true)) { $item['motivo'] = 'já está em atendimento'; $pulados[] = $item; continue; }
+        if ($deId === (int)$paraId) continue;
+        $itens[] = $item;
+    }
+
+    if ($aplicar && $itens) {
+        $stMove = $db->prepare("UPDATE oportunidades SET responsavel_id = ? WHERE id = ? AND responsavel_id = ?");
+        $stHist = $db->prepare("INSERT INTO oportunidade_historico (oportunidade_id, etapa_anterior, etapa_nova, observacao, responsavel_id) VALUES (?, ?, ?, ?, ?)");
+        $stEtapa = $db->prepare("SELECT etapa FROM oportunidades WHERE id = ?");
+        $feitos = [];
+        foreach ($itens as $it) {
+            $db->beginTransaction();
+            try {
+                $stMove->execute([$it['para_id'], $it['oportunidade_id'], $it['de_id']]);
+                if ($stMove->rowCount() === 1) {
+                    $stEtapa->execute([$it['oportunidade_id']]);
+                    $etapa = (string)$stEtapa->fetchColumn();
+                    $stHist->execute([$it['oportunidade_id'], $etapa, $etapa,
+                        "Distribuição desfeita: de {$it['de']} de volta para {$it['para']}", $executadoPor]);
+                    $feitos[] = $it;
+                }
+                $db->commit();
+            } catch (Throwable $e) {
+                $db->rollBack();
+            }
+        }
+        $itens = $feitos;
+    }
+    return ['itens' => $itens, 'pulados' => $pulados];
+}

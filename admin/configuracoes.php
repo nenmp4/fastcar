@@ -205,6 +205,7 @@ $camposFastcarSignatario = [
 
 $erro = '';
 $sucesso = '';
+$previaDesfazer = null;
 $testeResultado = null;
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -626,6 +627,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $sucesso .= implode('; ', $partes) . '.';
             } else {
                 $sucesso = 'Nada pra equalizar — a carga de leads ainda não tocadas já está parelha entre os consultores disponíveis (ou tem menos de 2 disponível agora).';
+            }
+        } elseif ($acao === 'desfazer_dist_previa' || $acao === 'desfazer_dist_aplicar') {
+            $minDesfazer = (int)($_POST['minutos'] ?? 60);
+            $aplicarDesfazer = $acao === 'desfazer_dist_aplicar';
+            $resDesfazer = desfazerDistribuicaoFila($minDesfazer, $aplicarDesfazer, (int)($_SESSION['admin_id'] ?? 0));
+            $resumoDesfazer = [];
+            foreach ($resDesfazer['itens'] as $m) {
+                $k = "{$m['de']} → {$m['para']}";
+                $resumoDesfazer[$k] = ($resumoDesfazer[$k] ?? 0) + 1;
+            }
+            $txt = [];
+            foreach ($resumoDesfazer as $k => $n) $txt[] = "{$k}: {$n}";
+            if ($aplicarDesfazer) {
+                if ($resDesfazer['itens']) {
+                    try {
+                        require_once __DIR__ . '/../includes/auditoria.php';
+                        auditoriaRegistrar('fila_distribuicao_desfeita', (int)($_SESSION['admin_id'] ?? 0), $_SESSION['admin_nome'] ?? '',
+                            'fila', null, count($resDesfazer['itens']) . " lead(s) devolvidos (últimos {$minDesfazer} min): " . implode('; ', $txt));
+                    } catch (Throwable $e) {}
+                    $sucesso = '↩️ Distribuição desfeita: ' . count($resDesfazer['itens']) . ' lead(s) voltaram pra quem tinha antes (' . implode('; ', $txt) . ').';
+                } else {
+                    $sucesso = 'Nada pra desfazer nessa janela.';
+                }
+            } else {
+                $previaDesfazer = ['minutos' => $minDesfazer, 'total' => count($resDesfazer['itens']), 'resumo' => $txt,
+                                   'pulados' => count($resDesfazer['pulados'])];
             }
         } elseif ($acao === 'salvar_horario_fila') {
             $abertura = trim((string)($_POST['fila_horario_abertura'] ?? ''));
@@ -2298,6 +2325,39 @@ foreach (['principal' => ['📥 Compra (principal)', evolutionCredenciais()], 'v
        teto pra disparar a redistribuição normal. Só mexe em quem está 🟢 disponível (nunca tira fila de quem
        está offline, nunca dá lead novo pra quem não está disponível), e nunca em oportunidade já em Atendimento
        ou depois.</small></p>
+
+    <div id="desfazer-distribuicao" style="margin-top:16px;padding-top:12px;border-top:1px solid var(--borda)">
+        <strong>↩️ Desfazer distribuição</strong>
+        <p><small>Clicou em Redistribuir/Equalizar sem querer? Escolha o período e veja antes o que volta. Cada lead
+           volta pra quem tinha antes. Não mexe em lead que já foi atendido ou que trocou de dono depois.</small></p>
+        <form method="post" class="inline" action="#desfazer-distribuicao">
+            <?= csrfField() ?>
+            <input type="hidden" name="acao" value="desfazer_dist_previa">
+            <select name="minutos">
+                <?php foreach ([30 => 'Últimos 30 min', 60 => 'Última 1 hora', 180 => 'Últimas 3 horas', 720 => 'Últimas 12 horas'] as $mv => $ml): ?>
+                <option value="<?= $mv ?>" <?= (int)($previaDesfazer['minutos'] ?? 60) === $mv ? 'selected' : '' ?>><?= $ml ?></option>
+                <?php endforeach; ?>
+            </select>
+            <button type="submit">👀 Ver o que vai voltar</button>
+        </form>
+        <?php if (!empty($previaDesfazer)): ?>
+            <?php if ($previaDesfazer['total'] > 0): ?>
+            <div class="alerta-info" style="margin-top:10px">
+                <?= (int)$previaDesfazer['total'] ?> lead(s) vão voltar:<br>
+                <?php foreach ($previaDesfazer['resumo'] as $linhaR): ?>• <?= e($linhaR) ?><br><?php endforeach; ?>
+                <?php if ($previaDesfazer['pulados']): ?><small><?= (int)$previaDesfazer['pulados'] ?> ficam como estão (já atendidos ou trocaram de dono depois).</small><?php endif; ?>
+            </div>
+            <form method="post" class="inline" action="#desfazer-distribuicao" onsubmit="return confirmarAcao(this, 'Devolver <?= (int)$previaDesfazer['total'] ?> lead(s) pra quem tinha antes?')">
+                <?= csrfField() ?>
+                <input type="hidden" name="acao" value="desfazer_dist_aplicar">
+                <input type="hidden" name="minutos" value="<?= (int)$previaDesfazer['minutos'] ?>">
+                <button type="submit" class="perigo">↩️ Desfazer agora</button>
+            </form>
+            <?php else: ?>
+            <div class="alerta-info" style="margin-top:10px">Nenhuma distribuição pra desfazer nesse período<?= $previaDesfazer['pulados'] ? ' (' . (int)$previaDesfazer['pulados'] . ' lead(s) já atendidos ou com outro dono ficam como estão)' : '' ?>.</div>
+            <?php endif; ?>
+        <?php endif; ?>
+    </div>
     <?php endif; ?>
 </div>
 
