@@ -24,6 +24,7 @@
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/documentos.php';
 require_once __DIR__ . '/gemini.php';
+require_once __DIR__ . '/openai.php';
 require_once __DIR__ . '/extracao_local.php';
 
 /**
@@ -162,6 +163,19 @@ function extrairDadosDocumentoComIA(string $tipo, array $arquivo): array {
     return $ia;
 }
 
+function _extrairDocumentoOpenAIImagem(string $prompt, array $arquivo): string {
+    $mime = strtolower((string)($arquivo['mime'] ?? ''));
+    if (!in_array($mime, ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif'], true)) return '';
+    $key = getConfig('openai_api_key') ?: '';
+    if (!$key || !function_exists('openaiChatCompletion')) return '';
+    $mensagens = [['role' => 'user', 'content' => [
+        ['type' => 'text', 'text' => $prompt],
+        ['type' => 'image_url', 'image_url' => ['url' => 'data:' . ($mime === 'image/jpg' ? 'image/jpeg' : $mime) . ';base64,' . base64_encode($arquivo['content'])]],
+    ]]];
+    $r = openaiChatCompletion($mensagens, $key, getConfig('openai_model') ?: 'gpt-4o-mini', 800, 0.1, 45);
+    return is_array($r) ? '' : $r;
+}
+
 function _extrairDadosDocumentoGemini(string $tipo, array $arquivo): array {
     $campos = EXTRACAO_DOCUMENTO_CAMPOS[$tipo] ?? [];
     if (!$campos) return [];
@@ -177,8 +191,11 @@ function _extrairDadosDocumentoGemini(string $tipo, array $arquivo): array {
 
     $resposta = geminiCallComMidia(
         $prompt, $arquivo['mime'], base64_encode($arquivo['content']),
-        $geminiKey, getConfig('gemini_model') ?: 'gemini-3.5-flash-lite', 300, 0.1
+        $geminiKey, getConfig('gemini_model') ?: 'gemini-3.5-flash-lite', 800, 0.1, 45
     );
+    // 03/12/2026 — Gemini fora (sem crédito, chave, instabilidade): foto tenta
+    // o GPT (gpt-4o-mini lê imagem). PDF continua só Gemini + leitura sem IA.
+    if ($resposta === '') $resposta = _extrairDocumentoOpenAIImagem($prompt, $arquivo);
     if ($resposta === '') return [];
 
     // A IA às vezes envolve o JSON em ```json ... ``` mesmo pedindo texto

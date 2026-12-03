@@ -501,6 +501,19 @@ if (isset($resultados['gemini'])) {
     elseif ($r['code'] === 429) check('IA (Gemini/OpenAI)', 'Gemini — conectividade', 'warn', 'Cota excedida (429)', '');
     else check('IA (Gemini/OpenAI)', 'Gemini — conectividade', 'warn', "HTTP {$r['code']}", '');
 }
+// 03/12/2026 — a conectividade acima só lista modelos (passa mesmo sem
+// crédito). Leitura de documento/foto grava o último erro real aqui.
+if ($geminiKey) {
+    $errMidia = (string)(getConfig('gemini_midia_ultimo_erro') ?? '');
+    if ($errMidia === '') {
+        check('IA (Gemini/OpenAI)', 'Gemini — leitura de documentos/fotos', 'ok', 'Sem erro registrado', '');
+    } else {
+        [$quandoErr, $msgErr] = array_pad(explode('|', $errMidia, 2), 2, '');
+        check('IA (Gemini/OpenAI)', 'Gemini — leitura de documentos/fotos', 'error',
+            'Falhou em ' . date('d/m H:i', strtotime($quandoErr) ?: time()),
+            $msgErr . ' — se for crédito/cota, confira o pagamento no Google AI Studio. Some sozinho na próxima leitura que funcionar.');
+    }
+}
 if (isset($resultados['openai'])) {
     $r = $resultados['openai'];
     if ($r['err']) check('IA (Gemini/OpenAI)', 'OpenAI — conectividade', 'error', 'Erro de conexão', $r['err']);

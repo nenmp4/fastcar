@@ -156,6 +156,7 @@ function geminiCallComMidia(
 
     $modelos = array_unique([geminiModeloValido($model), 'gemini-3.5-flash-lite', 'gemini-3.6-flash']);
 
+    $ultimoErro = '';
     foreach ($modelos as $m) {
         $url = geminiBaseUrl() . '/models/' . $m . ':generateContent?key=' . $key;
         $genCfg = ['temperature' => $temp, 'maxOutputTokens' => $maxTokens];
@@ -171,17 +172,39 @@ function geminiCallComMidia(
         ]);
 
         [$http, $data, $err] = geminiPost($url, $body, $timeout);
-        if ($err) continue;
+        if ($err) { $ultimoErro = "conexão: {$err}"; continue; }
 
         if ($http === 200) {
             $text = geminiExtrairTexto($data);
             if ($text !== '') {
                 geminiRegistrarTokens($data['usageMetadata'] ?? []);
+                geminiMidiaRegistrarErro('');
                 return $text;
             }
+            $ultimoErro = 'resposta vazia (' . ($data['candidates'][0]['finishReason'] ?? 'sem motivo') . ')';
+        } else {
+            $ultimoErro = "HTTP {$http}: " . ($data['error']['message'] ?? 'sem detalhe');
         }
     }
+    geminiMidiaRegistrarErro($ultimoErro);
     return '';
+}
+
+/**
+ * 03/12/2026 — "ia não ta lendo os documentos": leitura de documento/foto
+ * falhava em silêncio (ex: créditos do Google AI Studio acabados → 429). O
+ * check de Saúde só lista modelos (passa mesmo sem crédito). Guarda o último
+ * erro em config (gemini_midia_ultimo_erro = "data|mensagem") pra aparecer em
+ * Saúde; '' limpa (só escreve se havia erro, nunca a cada sucesso).
+ */
+function geminiMidiaRegistrarErro(string $msg): void {
+    try {
+        $atual = (string)(getConfig('gemini_midia_ultimo_erro') ?? '');
+        if ($msg === '' && $atual === '') return;
+        setConfig('gemini_midia_ultimo_erro', $msg === '' ? '' : date('Y-m-d H:i:s') . '|' . mb_substr($msg, 0, 300));
+    } catch (Throwable $e) {
+        // nunca derruba a leitura por causa do registro
+    }
 }
 
 /** POST cru pra API Gemini — devolve [http_code, data_decodificado, erro_curl]. */
