@@ -459,6 +459,8 @@ function asaasConferirCobrancasVenda(int $vendaId): array {
                     'vencimento' => (string)($p['dueDate'] ?? ''),
                     'status' => (string)($p['status'] ?? ''),
                     'parcelamento' => !empty($p['installment']),
+                    'grupo' => (string)($p['installment'] ?? ''),
+                    'cliente' => (string)($p['customer'] ?? $cid),
                     'parcela' => (int)($p['installmentNumber'] ?? 0),
                     'link' => (string)($p['invoiceUrl'] ?? ''),
                     'descricao' => (string)($p['description'] ?? ''),
@@ -646,6 +648,128 @@ function asaasCompletarParcelasVenda(int $vendaId): int {
             (int)($p['installmentNumber'] ?? ($idx + 1)), $total, $pid, (string)$um['asaas_customer_id'],
         ]);
         $novas++;
+    }
+    return $novas;
+}
+
+/**
+ * 03/12/2026, "precisa sincronizar, verificar status pendente ou pago dessa
+ * lista de parcelas" (card "💳 Venda assinada sem cobrança no Asaas") —
+ * confere cada venda no Asaas e devolve o que achou:
+ *   1. parcelamento criado pelo sistema ("Venda #N") → traz pra venda;
+ *   2. senão, se o comprador (CPF) tem EXATAMENTE 1 parcelamento no Asaas que
+ *      não é de outra venda (gerado direto no painel) → liga a esta venda.
+ *      2+ parcelamentos soltos nunca ligam sozinho (regra #3) — só avisa;
+ *   3. status pago/pendente das parcelas do Asaas atualizado na hora;
+ *   4. parcelas que estavam só no sistema e agora existem no Asaas são
+ *      canceladas (asaasTirarParcelasLocaisDuplicadas, nunca entrada/pago).
+ * Nunca cria cobrança. Devolve ['venda_id' => ['situacao','msg']].
+ */
+function asaasSincronizarVendasSemCobranca(array $vendaIds): array {
+    $out = [];
+    if (!asaasConfigured()) return $out;
+    $db = getDB();
+    $temAsaas = $db->prepare("SELECT COUNT(*), SUM(CASE WHEN status = 'pago' THEN 1 ELSE 0 END) FROM fin_lancamentos
+        WHERE venda_id = ? AND origem = 'asaas' AND parcela_numero > 0 AND status != 'cancelado'");
+    $deOutra = $db->prepare("SELECT 1 FROM fin_lancamentos WHERE asaas_payment_id = ? AND venda_id IS NOT NULL AND venda_id != ? LIMIT 1");
+    foreach ($vendaIds as $vid) {
+        $vid = (int)$vid;
+        try {
+            asaasCompletarParcelasVenda($vid);
+            $temAsaas->execute([$vid]);
+            [$qtd] = $temAsaas->fetch(PDO::FETCH_NUM);
+            $aviso = '';
+            if (!(int)$qtd) {
+                $conf = asaasConferirCobrancasVenda($vid);
+                if (!$conf['ok']) { $out[$vid] = ['situacao' => 'erro', 'msg' => $conf['erro']]; continue; }
+                $grupos = [];
+                $deOutraVenda = [];
+                foreach ($conf['cobrancas'] as $c) {
+                    if (!$c['parcelamento'] || $c['id'] === '' || $c['grupo'] === '') continue;
+                    $deOutra->execute([$c['id'], $vid]);
+                    if ($deOutra->fetchColumn()) { $deOutraVenda[$c['grupo']] = true; continue; }
+                    $grupos[$c['grupo']] = $c['cliente'];
+                }
+                $grupos = array_diff_key($grupos, $deOutraVenda);
+                if (count($grupos) === 1) {
+                    $grupo = (string)array_key_first($grupos);
+                    _asaasGravarGrupoNaVenda($vid, $grupo, $grupos[$grupo], 0);
+                } elseif (count($grupos) > 1) {
+                    $aviso = count($grupos) . ' parcelamentos desse cliente no Asaas — abra a venda e confira qual é o certo';
+                }
+            }
+            asaasSincronizarPendentes(200, $vid);
+            asaasTirarParcelasLocaisDuplicadas($vid);
+            // Parcela só do sistema que já "venceu" vira 'atrasado' aqui (ninguém
+            // cobra ela de verdade) — se o Asaas já tem as parcelas da venda, ela
+            // também sai (a limpeza acima só pega 'pendente'). Nunca entrada/pago.
+            $cnt = $db->prepare("SELECT
+                SUM(CASE WHEN origem = 'asaas' AND status != 'cancelado' THEN 1 ELSE 0 END),
+                SUM(CASE WHEN COALESCE(origem,'') != 'asaas' AND status IN ('pendente','atrasado') THEN 1 ELSE 0 END)
+                FROM fin_lancamentos WHERE venda_id = ? AND parcela_numero > 0");
+            $cnt->execute([$vid]);
+            [$noAsaas, $locais] = array_map('intval', $cnt->fetch(PDO::FETCH_NUM));
+            if ($noAsaas > 0 && $locais > 0 && $noAsaas >= $locais) {
+                $up = $db->prepare("UPDATE fin_lancamentos SET status = 'cancelado',
+                        observacoes = TRIM(COALESCE(observacoes,'') || ' [cancelada ' || strftime('%d/%m/%Y', 'now', 'localtime') || ': a parcela já existe no Asaas]'),
+                        updated_at = datetime('now','localtime')
+                    WHERE venda_id = ? AND parcela_numero > 0 AND COALESCE(origem,'') != 'asaas' AND status = 'atrasado'");
+                $up->execute([$vid]);
+                if ($up->rowCount()) {
+                    $db->prepare("INSERT INTO venda_historico (venda_id, etapa_anterior, etapa_nova, responsavel_id, observacao) VALUES (?, 'vendido', 'vendido', NULL, ?)")
+                       ->execute([$vid, $up->rowCount() . " parcela(s) vencidas que estavam só no sistema foram canceladas — as mesmas já estão no Asaas (não conta 2x)."]);
+                }
+            }
+            $temAsaas->execute([$vid]);
+            [$qtd, $pagas] = array_map('intval', $temAsaas->fetch(PDO::FETCH_NUM));
+            if ($qtd) {
+                $out[$vid] = ['situacao' => 'ok', 'msg' => "{$qtd} parcela(s) achadas no Asaas — {$pagas} paga(s), " . ($qtd - $pagas) . ' em aberto'];
+            } elseif ($aviso !== '') {
+                $out[$vid] = ['situacao' => 'conferir', 'msg' => $aviso];
+            } else {
+                $out[$vid] = ['situacao' => 'nada', 'msg' => 'Nenhuma parcela desse cliente no Asaas — precisa gerar a cobrança'];
+            }
+        } catch (Throwable $e) {
+            $out[$vid] = ['situacao' => 'erro', 'msg' => 'Erro ao conferir: ' . $e->getMessage()];
+        }
+    }
+    return $out;
+}
+
+/** Grava/liga no sistema as parcelas de um parcelamento do Asaas (dedup por asaas_payment_id). */
+function _asaasGravarGrupoNaVenda(int $vendaId, string $grupo, string $cliente, int $total): int {
+    $lista = asaasListarParcelasDoGrupo($grupo);
+    if (!$lista) return 0;
+    $db = getDB();
+    $existe = $db->prepare("SELECT id, venda_id FROM fin_lancamentos WHERE asaas_payment_id = ?");
+    $ligar = $db->prepare("UPDATE fin_lancamentos SET venda_id = ?, parcela_numero = ?, parcela_total = ? WHERE id = ? AND venda_id IS NULL");
+    $ins = $db->prepare("INSERT INTO fin_lancamentos
+        (tipo, descricao, valor, data_vencimento, status, venda_id, parcela_numero, parcela_total, origem, asaas_payment_id, asaas_customer_id)
+        VALUES ('receita', ?, ?, ?, ?, ?, ?, ?, 'asaas', ?, ?)");
+    $total = $total ?: count($lista);
+    $novas = 0;
+    foreach ($lista as $idx => $p) {
+        $pid = (string)($p['id'] ?? '');
+        if ($pid === '' || !empty($p['deleted'])) continue;
+        $existe->execute([$pid]);
+        $ja = $existe->fetch(PDO::FETCH_ASSOC);
+        if ($ja) {
+            if ($ja['venda_id'] === null) {
+                $ligar->execute([$vendaId, (int)($p['installmentNumber'] ?? ($idx + 1)), $total, (int)$ja['id']]);
+                $novas += $ligar->rowCount();
+            }
+            continue;
+        }
+        $ins->execute([
+            (string)($p['description'] ?? ''), (float)($p['value'] ?? 0), (string)($p['dueDate'] ?? ''),
+            asaasStatusParaFin((string)($p['status'] ?? 'PENDING')), $vendaId,
+            (int)($p['installmentNumber'] ?? ($idx + 1)), $total, $pid, $cliente !== '' ? $cliente : (string)($p['customer'] ?? ''),
+        ]);
+        $novas++;
+    }
+    if ($novas) {
+        $db->prepare("INSERT INTO venda_historico (venda_id, etapa_anterior, etapa_nova, responsavel_id, observacao) VALUES (?, 'vendido', 'vendido', NULL, ?)")
+           ->execute([$vendaId, "{$novas} parcela(s) do Asaas ligadas a esta venda pela sincronização (parcelamento do mesmo CPF)."]);
     }
     return $novas;
 }

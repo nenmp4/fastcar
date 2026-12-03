@@ -144,7 +144,9 @@ if (($_SESSION['admin_perfil'] ?? '') === 'vendedor') {
         // redirecionavam pra vendas.php.
         'ver_documento_venda.php', 'ver_contrato.php',
         // 19/11/2026 — carro reserva (busca e apreensão) + PDF do termo.
-        'carro_reserva.php', 'carro_reserva_termo.php'];
+        'carro_reserva.php', 'carro_reserva_termo.php',
+        // 03/12/2026 — "🔄 Sincronizar com o Asaas" do card de vendas sem cobrança.
+        'vendas_sem_asaas_sync.php'];
     if (!in_array($paginaAtualVendedor, $permitidasVendedor, true)) {
         header('Location: /admin/vendas.php');
         exit;
@@ -173,6 +175,8 @@ if (($_SESSION['admin_perfil'] ?? '') === 'financeiro') {
         // 08/10/2026 — sino de notificação + badge de status Z-API (ver
         // nota completa no guard do vendedor acima, mesmo bug/mesma correção).
         'notificacoes.php', 'zapi_status_ajax.php',
+        // 03/12/2026 — "🔄 Sincronizar com o Asaas" do card de vendas sem cobrança.
+        'vendas_sem_asaas_sync.php',
     ];
     if (!in_array($paginaAtualFin, $permitidasFin, true)) {
         header('Location: /admin/financeiro.php');
