@@ -1260,11 +1260,15 @@ $filtroEspecialVendasLabel = [
 </div>
 <?php endif; ?>
 
-<?php $vendasSemAsaas = listarVendasSemCobrancaAsaas($souDono ? $meuId : null); include __DIR__ . '/_card_vendas_sem_asaas.php'; ?>
+<?php
+// 07/12/2026: a lista completa só abre clicando no card "💳 Precisam gerar cobrança no Asaas" (aparecia em toda tela)
+$vendasSemAsaas = listarVendasSemCobrancaAsaas($souDono ? $meuId : null);
+if (($_GET['sem_asaas'] ?? '') === '1') include __DIR__ . '/_card_vendas_sem_asaas.php';
+?>
 
 <div class="stat-grid">
     <?php $qtdSemAsaas = count($vendasSemAsaas); /* 30/11/2026: card rápido das vendas que precisam gerar cobrança no Asaas — clica e desce pra lista */ ?>
-    <a class="stat-card <?= $qtdSemAsaas ? 'alerta' : 'sucesso' ?>" href="<?= $qtdSemAsaas ? '#vendas-sem-asaas' : '#' ?>"<?= $qtdSemAsaas ? '' : ' onclick="return false"' ?> title="Contrato assinado, parcelas ainda só no sistema — o cliente não recebe boleto até gerar no Asaas">
+    <a class="stat-card <?= $qtdSemAsaas ? 'alerta' : 'sucesso' ?>" href="<?= $qtdSemAsaas ? '/admin/vendas.php?sem_asaas=1#vendas-sem-asaas' : '#' ?>"<?= $qtdSemAsaas ? '' : ' onclick="return false"' ?> title="Contrato assinado, parcelas ainda só no sistema — o cliente não recebe boleto até gerar no Asaas">
         <div class="valor"><?= $qtdSemAsaas ?></div>
         <div class="rotulo">💳 Precisam gerar cobrança no Asaas</div>
     </a>

@@ -1342,7 +1342,7 @@ function lembreteDiarioVendasSemAsaas(): int {
     $msg = 'Contrato assinado por todos, mas o cliente ainda não recebe boleto. Abra cada venda e clique em "Gerar cobrança real no Asaas".';
     $db = getDB();
     foreach ($db->query("SELECT id, perfil FROM usuarios WHERE perfil IN ('super_admin', 'financeiro') AND COALESCE(bloqueado, 0) = 0") as $u) {
-        $url = $u['perfil'] === 'super_admin' ? '/admin/vendas.php' : '/admin/financeiro.php';
+        $url = $u['perfil'] === 'super_admin' ? '/admin/vendas.php?sem_asaas=1#vendas-sem-asaas' : '/admin/financeiro.php';
         criarNotificacao((int)$u['id'], 'venda_sem_asaas', $titulo, $msg . ' ' . implode(' ', array_map(fn($l) => trim($l, '• '), array_slice($linhas, 0, 5))), $url);
     }
     $base = function_exists('appBaseUrl') ? appBaseUrl() : 'https://sistema.fastcar.solutions';

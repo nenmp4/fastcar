@@ -1,7 +1,7 @@
 <?php
 /**
  * Card "💳 Venda assinada sem cobrança no Asaas" (29/11/2026) — incluído no
- * Financeiro, no dashboard de Vendas e no dashboard principal. Quem inclui
+ * Financeiro (sempre) e no dashboard de Vendas (só ao clicar no card, ?sem_asaas=1). Quem inclui
  * define $vendasSemAsaas (listarVendasSemCobrancaAsaas()). Só aparece com
  * pelo menos 1 venda.
  */

@@ -963,7 +963,6 @@ if ($filtroEspecialLabel !== ''): ?>
         </div>
     </div>
 <?php elseif (perfilVeTudo()): ?>
-    <?php $vendasSemAsaas = listarVendasSemCobrancaAsaas(); include __DIR__ . '/_card_vendas_sem_asaas.php'; ?>
     <div class="stat-grid">
         <a class="stat-card" href="/admin/index.php">
             <div class="valor"><?= (int)$stats['ativas'] ?></div>
