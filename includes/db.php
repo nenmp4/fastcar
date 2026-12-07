@@ -98,6 +98,93 @@ register_shutdown_function(function (): void {
     }
 });
 
+/**
+ * 07/12/2026, "banco sempre está dando ocupado em alguns casos agora em
+ * cancelamento contrato" — causa real: no SQLite, um SELECT lido só com
+ * fetch()/fetchColumn() (1 linha, sem ler até o fim) deixa o cursor aberto e
+ * PRENDE uma foto antiga do banco. Se outro processo gravar nesse meio-tempo,
+ * a próxima gravação desta conexão falha NA HORA com "database is locked"
+ * (o busy_timeout não ajuda nesse caso). Testado: com o cursor aberto falha
+ * em 0s; fechado, grava normal. Esta classe lê o resultado inteiro na 1ª
+ * chamada de fetch()/fetchColumn()/foreach e fecha o cursor — mesmo
+ * comportamento pra quem usa, sem foto presa. Mesmo motivo do closeCursor()
+ * do webhook (24/11/2026).
+ */
+class FastcarStatement extends PDOStatement {
+    private ?array $buf = null;
+    private int $pos = 0;
+
+    protected function __construct() {}
+
+    public function execute(?array $params = null): bool {
+        $this->buf = null;
+        $this->pos = 0;
+        return parent::execute($params);
+    }
+
+    private function carregar(): void {
+        if ($this->buf === null) {
+            $this->buf = $this->columnCount() > 0 ? parent::fetchAll(PDO::FETCH_BOTH) : [];
+            $this->pos = 0;
+            parent::closeCursor();
+        }
+    }
+
+    private static function projetar(array $row, int $mode): array {
+        $out = [];
+        foreach ($row as $k => $v) {
+            if ($mode === PDO::FETCH_BOTH || ($mode === PDO::FETCH_NUM) === is_int($k)) $out[$k] = $v;
+        }
+        return $out;
+    }
+
+    public function fetch(int $mode = PDO::FETCH_DEFAULT, int $cursorOrientation = PDO::FETCH_ORI_NEXT, int $cursorOffset = 0): mixed {
+        if ($mode === PDO::FETCH_DEFAULT) $mode = PDO::FETCH_ASSOC;
+        if (!in_array($mode, [PDO::FETCH_ASSOC, PDO::FETCH_NUM, PDO::FETCH_BOTH], true) || $cursorOrientation !== PDO::FETCH_ORI_NEXT) {
+            return parent::fetch($mode, $cursorOrientation, $cursorOffset);
+        }
+        $this->carregar();
+        $row = $this->buf[$this->pos] ?? null;
+        if ($row === null) return false;
+        $this->pos++;
+        return self::projetar($row, $mode);
+    }
+
+    public function fetchColumn(int $column = 0): mixed {
+        $this->carregar();
+        $row = $this->buf[$this->pos] ?? null;
+        if ($row === null) return false;
+        $this->pos++;
+        return $row[$column] ?? false;
+    }
+
+    public function fetchAll(int $mode = PDO::FETCH_DEFAULT, mixed ...$args): array {
+        if ($this->buf === null) return parent::fetchAll($mode, ...$args);
+        $resto = array_slice($this->buf, $this->pos);
+        $this->pos = count($this->buf);
+        if ($mode === PDO::FETCH_DEFAULT) $mode = PDO::FETCH_ASSOC;
+        if ($mode === PDO::FETCH_COLUMN) {
+            $c = (int)($args[0] ?? 0);
+            return array_map(fn($r) => $r[$c] ?? null, $resto);
+        }
+        if (!in_array($mode, [PDO::FETCH_ASSOC, PDO::FETCH_NUM, PDO::FETCH_BOTH], true)) $mode = PDO::FETCH_ASSOC;
+        return array_map(fn($r) => self::projetar($r, $mode), $resto);
+    }
+
+    public function closeCursor(): bool {
+        $this->buf = [];
+        $this->pos = 0;
+        return parent::closeCursor();
+    }
+
+    public function getIterator(): Iterator {
+        $this->carregar();
+        $resto = array_slice($this->buf, $this->pos);
+        $this->pos = count($this->buf);
+        return new ArrayIterator(array_map(fn($r) => self::projetar($r, PDO::FETCH_ASSOC), $resto));
+    }
+}
+
 function getDB(): PDO {
     static $db = null;
     if ($db === null) {
@@ -119,6 +206,7 @@ function getDB(): PDO {
         $db->exec('PRAGMA temp_store=MEMORY');
         $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
         $db->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
+        $db->setAttribute(PDO::ATTR_STATEMENT_CLASS, [FastcarStatement::class]);
         if ($novo) {
             criarSchema($db);
         }

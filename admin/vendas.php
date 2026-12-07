@@ -1323,6 +1323,11 @@ if (($_GET['sem_asaas'] ?? '') === '1') include __DIR__ . '/_card_vendas_sem_asa
         <div class="valor"><?= moedaVenda($stats['valor_vendido_mes']) ?></div>
         <div class="rotulo">Valor vendido este mês</div>
     </a>
+    <?php /* 07/12/2026, "adicione card para levar aos cancelados" — mesma lista da aba ❌ Encerradas (canceladas + não qualificadas) */ ?>
+    <a class="stat-card neutro" href="/admin/vendas.php?etapa=encerradas">
+        <div class="valor"><?= $totalEncerradasVenda ?></div>
+        <div class="rotulo">❌ Canceladas / encerradas</div>
+    </a>
     <?php if ($souDono && $stats['taxa_conversao'] !== null): ?>
         <div class="stat-card neutro">
             <div class="valor"><?= $stats['taxa_conversao'] ?>%</div>
