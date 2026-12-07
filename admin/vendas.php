@@ -375,6 +375,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['acao'] ?? '') === 'etapa_r
 $frotaDisponivelPromissoria = listarFrotaDisponivelParaVenda();
 
 $etapaFiltro = (string)($_GET['etapa'] ?? '');
+if (!defined('VENDAS_SQL_ASSINADA_CANCELADA')) define('VENDAS_SQL_ASSINADA_CANCELADA', "(EXISTS (SELECT 1 FROM contratos ctx WHERE ctx.venda_id = v.id AND ctx.status = 'assinado') OR EXISTS (SELECT 1 FROM venda_historico vhx WHERE vhx.venda_id = v.id AND vhx.etapa_nova = 'vendido'))");
 $busca = trim((string)($_GET['q'] ?? ''));
 // Busca por placa aceita só o começo e ignora hífen/espaço ("ABC1" acha "ABC-1D23");
 // marca e modelo em qualquer ordem ("civic honda").
@@ -453,8 +454,15 @@ switch ($filtroEspecialVendas) {
         $etapasEscopo = match ($etapaFiltro) {
             'vendido'    => ['vendido'],
             'encerradas' => ['cancelada', 'sem_perfil'],
+            'assinadas_canceladas' => ['cancelada'],
             default      => ETAPAS_VENDA_ATIVAS,
         };
+        // 07/12/2026, "filtro só de contrato que foram assinados depois
+        // cancelados" — cancelada com contrato assinado ou que já passou
+        // por Vendido (devolução/distrato).
+        if ($etapaFiltro === 'assinadas_canceladas') {
+            $extraWhereVendas = " AND " . VENDAS_SQL_ASSINADA_CANCELADA;
+        }
 }
 $placeholders = implode(',', array_fill(0, count($etapasEscopo), '?'));
 
@@ -623,6 +631,20 @@ $stmtEncerradasVenda = $db->prepare($sqlEncerradasVenda);
 $stmtEncerradasVenda->execute($paramsEncerradasVenda);
 $totalEncerradasVenda = (int)$stmtEncerradasVenda->fetchColumn();
 
+// Contador "🔙 Assinadas e canceladas" — mesmo filtro de dono/busca/gestão.
+$sqlAssCanc = "SELECT COUNT(*) FROM vendas v LEFT JOIN oportunidades o ON o.id = v.oportunidade_id WHERE v.etapa = 'cancelada' AND " . VENDAS_SQL_ASSINADA_CANCELADA;
+$paramsAssCanc = [];
+if ($souDono) { $sqlAssCanc .= " AND v.responsavel_id = ?"; $paramsAssCanc[] = $meuId; }
+if ($busca !== '') {
+    $sqlAssCanc .= " AND {$buscaSqlVendas}";
+    array_push($paramsAssCanc, ...$buscaParamsVendas);
+}
+$sqlAssCanc .= $gestaoSql;
+array_push($paramsAssCanc, ...$gestaoParams);
+$stmtAssCanc = $db->prepare($sqlAssCanc);
+$stmtAssCanc->execute($paramsAssCanc);
+$totalAssinadasCanceladas = (int)$stmtAssCanc->fetchColumn();
+
 $stats = match (true) {
     $souDono => dashboardVendedor($meuId),
     default  => dashboardVendasGeral(),
@@ -663,6 +685,7 @@ function moedaVenda(float $v): string { return 'R$ ' . number_format($v, 2, ',',
     <?php endforeach; ?>
     <a href="/admin/vendas.php?etapa=vendido<?= $busca !== '' ? '&q=' . urlencode($busca) : '' ?><?= e($qsGestao) ?>" class="<?= $etapaFiltro === 'vendido' && $filtroEspecialVendas === '' ? 'ativo' : '' ?>">✅ Vendidas (<?= $totalVendidas ?>)</a>
     <a href="/admin/vendas.php?etapa=encerradas<?= $busca !== '' ? '&q=' . urlencode($busca) : '' ?><?= e($qsGestao) ?>" class="<?= $etapaFiltro === 'encerradas' && $filtroEspecialVendas === '' ? 'ativo' : '' ?>">❌ Encerradas (<?= $totalEncerradasVenda ?>)</a>
+    <a href="/admin/vendas.php?etapa=assinadas_canceladas<?= $busca !== '' ? '&q=' . urlencode($busca) : '' ?><?= e($qsGestao) ?>" class="<?= $etapaFiltro === 'assinadas_canceladas' && $filtroEspecialVendas === '' ? 'ativo' : '' ?>" title="Contrato assinado e depois cancelado (devolução/distrato)">🔙 Assinadas e canceladas (<?= $totalAssinadasCanceladas ?>)</a>
 </nav>
 
 <main>
