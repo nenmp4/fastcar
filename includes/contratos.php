@@ -500,6 +500,31 @@ function _contratoGravarEnviado(string $sql, array $params, string $docToken): i
 }
 
 /**
+ * 07/12/2026, "quando envia contrato... lock in mais enviar normal" — o
+ * contrato já foi criado na ZapSign e registrado quando chega nos passos
+ * seguintes (cancelar o contrato anterior, status do e-mail, etapa da
+ * venda). Se um deles batia em "database is locked", a exceção subia e a
+ * tela mostrava erro mesmo com o contrato enviado. Tenta até 3x e nunca
+ * lança: devolve false pro caller avisar o que ficou pendente.
+ */
+function _contratoPassoPosEnvio(callable $passo, string $rotulo): bool {
+    for ($tentativa = 1; $tentativa <= 3; $tentativa++) {
+        try {
+            $passo();
+            return true;
+        } catch (Throwable $e) {
+            if ($tentativa < 3 && stripos($e->getMessage(), 'locked') !== false) {
+                usleep(800000);
+                continue;
+            }
+            error_log('[contrato pos-envio] ' . $rotulo . ': ' . $e->getMessage());
+            return false;
+        }
+    }
+    return false;
+}
+
+/**
  * 06/11/2026, log real: "nao_registrado ... database is locked" — o contrato
  * de venda do Jocimar saiu pra ZapSign (cliente recebeu o link) mas não
  * ficou registrado, porque o banco estava ocupado. Chamado pelo
@@ -664,7 +689,10 @@ function gerarEEnviarContratoCompra(int $oportunidadeId, ?int $usuarioId): array
         return ['ok' => false, 'erro' => 'O contrato FOI enviado pra assinatura na ZapSign, mas o sistema não conseguiu registrar agora (banco ocupado). NÃO envie de novo — o cliente já recebeu o link. Ele vai aparecer aqui sozinho em até 5 minutos (token ' . $docRes['doc_token'] . ').'];
     }
     $db = getDB();
-    cancelarContratosAnterioresDaNegociacao('compra', $contratoId, $oportunidadeId, null);
+    $pendentesPos = [];
+    if (!_contratoPassoPosEnvio(fn() => cancelarContratosAnterioresDaNegociacao('compra', $contratoId, $oportunidadeId, null), "cancelar anteriores (compra #{$contratoId})")) {
+        $pendentesPos[] = 'cancelar o contrato anterior desta negociação (faça pelo botão de cancelar, se houver um antigo pendente)';
+    }
 
     // Aviso complementar por e-mail (16/09/2026, "cria todos os templates")
     // — a ZapSign já manda o link de assinatura de verdade por conta
@@ -693,9 +721,13 @@ function gerarEEnviarContratoCompra(int $oportunidadeId, ?int $usuarioId): array
     } else {
         $envioEmailStatus = 'sem_email';
     }
-    $db->prepare("
+    _contratoPassoPosEnvio(fn() => $db->prepare("
         UPDATE contratos SET envio_email_status = ?, envio_email_em = CASE WHEN ? = 'entregue' THEN datetime('now','localtime') ELSE NULL END WHERE id = ?
-    ")->execute([$envioEmailStatus, $envioEmailStatus, $contratoId]);
+    ")->execute([$envioEmailStatus, $envioEmailStatus, $contratoId]), "status do e-mail (contrato #{$contratoId})");
+
+    if ($pendentesPos) {
+        $aviso = trim(($aviso ? $aviso . ' ' : '') . 'Contrato enviado normalmente, mas o banco estava ocupado e faltou: ' . implode('; ', $pendentesPos) . '. NÃO envie de novo.');
+    }
 
     return [
         'ok' => true,
@@ -948,7 +980,10 @@ function gerarEEnviarContratoVenda(int $vendaId, ?int $usuarioId): array {
         return ['ok' => false, 'erro' => 'O contrato FOI enviado pra assinatura na ZapSign, mas o sistema não conseguiu registrar agora (banco ocupado). NÃO envie de novo — o cliente já recebeu o link. Ele vai aparecer aqui sozinho em até 5 minutos (token ' . $docRes['doc_token'] . ').'];
     }
     $db = getDB();
-    cancelarContratosAnterioresDaNegociacao('venda', $contratoId, $campos['_oportunidade_id'], $vendaId);
+    $pendentesPos = [];
+    if (!_contratoPassoPosEnvio(fn() => cancelarContratosAnterioresDaNegociacao('venda', $contratoId, $campos['_oportunidade_id'], $vendaId), "cancelar anteriores (venda #{$contratoId})")) {
+        $pendentesPos[] = 'cancelar o contrato anterior desta negociação (faça pelo botão de cancelar, se houver um antigo pendente)';
+    }
 
     // Aviso complementar por e-mail pro COMPRADOR, mesmo padrão do lado de
     // compra (acima) — 30/09/2026, "status contrato entregue no email":
@@ -966,9 +1001,9 @@ function gerarEEnviarContratoVenda(int $vendaId, ?int $usuarioId): array {
     } else {
         $envioEmailStatus = 'sem_email';
     }
-    $db->prepare("
+    _contratoPassoPosEnvio(fn() => $db->prepare("
         UPDATE contratos SET envio_email_status = ?, envio_email_em = CASE WHEN ? = 'entregue' THEN datetime('now','localtime') ELSE NULL END WHERE id = ?
-    ")->execute([$envioEmailStatus, $envioEmailStatus, $contratoId]);
+    ")->execute([$envioEmailStatus, $envioEmailStatus, $contratoId]), "status do e-mail (contrato #{$contratoId})");
 
     // Diferente da compra, enviar o contrato pra assinatura já move a
     // negociação pra 'contrato_enviado' (só na 1ª vez — reenvio/correção
@@ -976,10 +1011,18 @@ function gerarEEnviarContratoVenda(int $vendaId, ?int $usuarioId): array {
     // não existe um checklist de documentos bloqueando isso (regra #7 é
     // só do funil de compra); fica tudo registrado no histórico de
     // `contratos` de qualquer forma, igual compra.
-    $etapaAtualVenda = $db->prepare("SELECT etapa FROM vendas WHERE id = ?");
-    $etapaAtualVenda->execute([$vendaId]);
-    if (in_array($etapaAtualVenda->fetchColumn(), ['crm_preenchido', 'negociacao'], true)) {
-        mudarEtapaVenda($vendaId, 'contrato_enviado', $usuarioId, 'Contrato gerado e enviado pra assinatura');
+    $etapaOk = _contratoPassoPosEnvio(function () use ($db, $vendaId, $usuarioId) {
+        $etapaAtualVenda = $db->prepare("SELECT etapa FROM vendas WHERE id = ?");
+        $etapaAtualVenda->execute([$vendaId]);
+        if (in_array($etapaAtualVenda->fetchColumn(), ['crm_preenchido', 'negociacao'], true)) {
+            mudarEtapaVenda($vendaId, 'contrato_enviado', $usuarioId, 'Contrato gerado e enviado pra assinatura');
+        }
+    }, "etapa contrato_enviado (venda #{$vendaId})");
+    if (!$etapaOk) {
+        $pendentesPos[] = 'mudar a etapa pra "Contrato enviado" (mude na tela)';
+    }
+    if ($pendentesPos) {
+        $aviso = trim(($aviso ? $aviso . ' ' : '') . 'Contrato enviado normalmente, mas o banco estava ocupado e faltou: ' . implode('; ', $pendentesPos) . '. NÃO envie de novo.');
     }
 
     return [
