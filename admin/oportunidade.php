@@ -354,6 +354,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 marcarPerdida($id, clean((string)($_POST['motivo'] ?? '')), (int)$_SESSION['admin_id'], !empty($_POST['sem_perfil']));
                 $sucesso = 'Oportunidade encerrada.';
+            } elseif ($acao === 'estoque_mostrar' || $acao === 'estoque_devolucao') {
+                // 08/12/2026, "preciso desse veiculo para vender" — libera o carro pro
+                // estoque direto da pasta (card "🚘 Este carro no estoque").
+                if (($_SESSION['admin_perfil'] ?? '') !== 'super_admin') {
+                    http_response_code(403);
+                    $erro = 'Só o super admin libera carro pro estoque.';
+                } elseif ($op['etapa'] !== 'fechado') {
+                    $erro = 'Só carro com pasta fechada vai pro estoque.';
+                } elseif ($acao === 'estoque_mostrar') {
+                    $sitM = veiculoSituacaoEstoque($id);
+                    if ($sitM['estado'] !== 'oculto') {
+                        $erro = 'Esse carro não está oculto do estoque.';
+                    } else {
+                        ocultarVeiculosEstoque([$id], '', false);
+                        getDB()->prepare("INSERT INTO oportunidade_historico (oportunidade_id, etapa_anterior, etapa_nova, responsavel_id, observacao) VALUES (?, 'fechado', 'fechado', ?, ?)")
+                            ->execute([$id, (int)$_SESSION['admin_id'], 'Carro voltou pro estoque (estava oculto: ' . $sitM['motivo'] . ')']);
+                        auditoriaRegistrar('veiculo_estoque_reexibido', (int)$_SESSION['admin_id'], (string)$_SESSION['admin_nome'], 'oportunidade', $id, 'Motivo anterior: ' . $sitM['motivo']);
+                        $sucesso = 'Carro de volta no estoque — já dá pra vender (botão "💰 Vender este carro").';
+                    }
+                } else {
+                    $sitD = veiculoSituacaoEstoque($id);
+                    if ($sitD['estado'] !== 'vendido') {
+                        $erro = 'Esse carro não está vendido — nada a devolver.';
+                    } else {
+                        $rDev = registrarDevolucaoVeiculo((int)$sitD['venda']['id'], clean((string)($_POST['motivo'] ?? '')),
+                            (int)$_SESSION['admin_id'], (string)$_SESSION['admin_nome']);
+                        if ($rDev['ok']) $sucesso = 'Venda desfeita — o carro voltou pro estoque. Parcelas futuras foram canceladas; o que já foi pago continua.';
+                        else $erro = $rDev['erro'];
+                    }
+                }
             } elseif ($acao === 'mover_para_vendas') {
                 // 28/10/2026 — cliente quer COMPRAR um veículo: sai da compra, vira negociação de vendas.
                 $rMov = moverOportunidadeParaVendas($id, (int)$_SESSION['admin_id'], 'Movido manualmente do funil de compra');
@@ -1424,6 +1454,42 @@ $linkDocumentos = rtrim(getConfig('app_base_url') ?: (($_SERVER['HTTPS'] ?? '') 
         <?php endif; ?>
     </div>
 </div>
+
+<?php if ($op['etapa'] === 'fechado'): $sitEst = veiculoSituacaoEstoque($id); $souSuperEst = ($_SESSION['admin_perfil'] ?? '') === 'super_admin'; ?>
+<div class="card" data-passo="6" data-aba="📅 Andamento" id="estoque-carro">
+    <h3>🚘 Este carro no estoque</h3>
+    <?php if ($sitEst['estado'] === 'disponivel'): ?>
+        <p>✅ <strong>Disponível pra vender.</strong></p>
+        <?php if ($_SESSION['admin_perfil'] !== 'supervisor'): ?><a class="btn btn-primary" href="/admin/vendas.php?vender_op=<?= (int)$id ?>">💰 Vender este carro</a><?php endif; ?>
+    <?php elseif ($sitEst['estado'] === 'oculto'): ?>
+        <p>🙈 <strong>Escondido do estoque</strong> — por isso não aparece pra vender.<br><small>Motivo: <?= e($sitEst['motivo'] ?: '—') ?></small></p>
+        <?php if ($souSuperEst): ?>
+        <form method="post" onsubmit="return confirmarAcao(this, 'Colocar esse carro de volta no estoque pra vender?');">
+            <?= csrfField() ?><input type="hidden" name="acao" value="estoque_mostrar">
+            <button type="submit">👁️ Voltar pro estoque</button>
+        </form>
+        <?php else: ?><p><small>Peça pro super admin liberar.</small></p><?php endif; ?>
+    <?php elseif ($sitEst['estado'] === 'vendido'): $vEst = $sitEst['venda']; ?>
+        <p>✅ <strong>Vendido</strong> pra <?= e($vEst['comprador_nome'] ?: '—') ?> — <a href="/admin/venda.php?id=<?= (int)$vEst['id'] ?>">abrir venda #<?= (int)$vEst['id'] ?></a>.
+           <br><small>Se o carro voltou pra Fastcar (troca, devolução), desfaça a venda pra ele voltar pro estoque.</small></p>
+        <?php if ($souSuperEst): ?>
+        <form method="post" onsubmit="var m = prompt('Motivo (ex: troca de veículo, cliente devolveu):'); if (!m) return false; this.motivo.value = m; return true;">
+            <?= csrfField() ?><input type="hidden" name="acao" value="estoque_devolucao"><input type="hidden" name="motivo" value="">
+            <button type="submit" class="perigo">🔙 Voltou pra Fastcar (desfazer venda)</button>
+        </form>
+        <?php endif; ?>
+    <?php elseif ($sitEst['estado'] === 'em_negociacao'): $vEst = $sitEst['venda']; ?>
+        <p>🤝 <strong>Em negociação</strong> com <?= e($vEst['comprador_nome'] ?: '—') ?> (<?= e(etapaVendaLabel($vEst['etapa'], (string)($vEst['tipo_contrato'] ?? 'venda'))) ?>) — <a href="/admin/venda.php?id=<?= (int)$vEst['id'] ?>">abrir venda #<?= (int)$vEst['id'] ?></a>.
+           <br><small>Pra vender pra outra pessoa, cancele essa negociação na tela da venda.</small></p>
+    <?php elseif ($sitEst['estado'] === 'reserva'): ?>
+        <p>🔑 <strong>Liberado como carro reserva</strong><?= !empty($sitEst['reserva']['comprador_nome']) ? ' pra ' . e($sitEst['reserva']['comprador_nome']) : '' ?>.
+           <?php if (!empty($sitEst['reserva']['venda_id'])): ?><a href="/admin/carro_reserva.php?venda=<?= (int)$sitEst['reserva']['venda_id'] ?>">abrir</a><?php endif; ?></p>
+    <?php else: ?>
+        <p>🔀 <strong>Cadastro duplicado</strong> — tem outra pasta com a mesma placa, e a venda sai por ela.
+           <?php if (!empty($sitEst['principal_id'])): ?><a href="/admin/oportunidade.php?id=<?= (int)$sitEst['principal_id'] ?>#estoque-carro">Abrir a pasta principal #<?= (int)$sitEst['principal_id'] ?></a><?php endif; ?></p>
+    <?php endif; ?>
+</div>
+<?php endif; ?>
 
 <?php if ($op['etapa'] === 'fechado'): ?>
 <div class="card" data-passo="6" data-aba="📅 Andamento">

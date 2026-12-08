@@ -93,30 +93,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['acao'] ?? '') === 'iniciar
     if (!validateCSRF($_POST['csrf_token'] ?? '')) {
         $erro = 'Sessão expirada, recarregue a página e tente de novo.';
     } else {
-        $vendaIdDev = (int)($_POST['venda_id'] ?? 0);
-        $motivoDev = trim(clean((string)($_POST['motivo'] ?? '')));
-        $stDev = $db->prepare("SELECT id, oportunidade_id, comprador_nome, etapa FROM vendas WHERE id = ?");
-        $stDev->execute([$vendaIdDev]);
-        $vDev = $stDev->fetch();
-        if (!$vDev || $vDev['etapa'] !== 'vendido') {
-            $erro = 'Essa venda não está como vendida — nada a devolver.';
-        } elseif ($motivoDev === '') {
-            $erro = 'Informe o motivo da devolução.';
+        $rDev = registrarDevolucaoVeiculo((int)($_POST['venda_id'] ?? 0), clean((string)($_POST['motivo'] ?? '')),
+            (int)$_SESSION['admin_id'], (string)$_SESSION['admin_nome']);
+        if ($rDev['ok']) {
+            $sucesso = 'Devolução registrada — o veículo voltou pro estoque e já aparece pra vistoria de entrada (🚘 Estoque → 🔍 Fazer vistoria, ou Vistorias → Nova vistoria). Também está disponível pra vender de novo (botão 💰 Vender). Parcelas futuras pendentes foram canceladas no financeiro; o que já foi pago continua como receita.';
         } else {
-            try {
-                $obsDev = 'Devolução — veículo voltou pra Fastcar: ' . $motivoDev;
-                mudarEtapaVenda($vendaIdDev, 'cancelada', (int)$_SESSION['admin_id'], $obsDev);
-                $opDev = (int)$vDev['oportunidade_id'];
-                // Histórico do veículo: gravado por mudarEtapaVenda() (04/11/2026).
-                // Se estava escondido do estoque por já ter sido vendido, volta a aparecer.
-                $db->prepare("UPDATE oportunidades SET oculto_estoque = 0, oculto_estoque_motivo = '', updated_at = datetime('now','localtime')
-                              WHERE id = ? AND COALESCE(oculto_estoque, 0) = 1 AND COALESCE(oculto_estoque_motivo, '') NOT LIKE 'Cadastro duplicado%'")->execute([$opDev]);
-                auditoriaRegistrar('veiculo_devolvido', (int)$_SESSION['admin_id'], (string)$_SESSION['admin_nome'], 'oportunidade', $opDev,
-                    "Venda #{$vendaIdDev} desfeita (devolução). Motivo: {$motivoDev}");
-                $sucesso = 'Devolução registrada — o veículo voltou pro estoque e já aparece pra vistoria de entrada (🚘 Estoque → 🔍 Fazer vistoria, ou Vistorias → Nova vistoria). Também está disponível pra vender de novo (botão 💰 Vender). Parcelas futuras pendentes foram canceladas no financeiro; o que já foi pago continua como receita.';
-            } catch (Throwable $e) {
-                $erro = $e->getMessage();
-            }
+            $erro = $rDev['erro'];
         }
     }
 } elseif ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['acao'] ?? '') === 'excluir_veiculo') {

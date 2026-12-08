@@ -1599,3 +1599,61 @@ function marcarFotoDestaqueRevenda(int $oportunidadeId, int $midiaId): bool {
     }
     return true;
 }
+
+/**
+ * 08/12/2026, "preciso desse veiculo para vender" (pasta fechada #197, CRM
+ * antigo) — diz por que um carro da frota está (ou não) disponível pra venda,
+ * na mesma ordem de veiculoDisponivelParaVenda(). Usado no card "🚘 Este carro
+ * no estoque" de admin/oportunidade.php.
+ * estado: disponivel | oculto | duplicado | reserva | vendido | em_negociacao | fora
+ */
+function veiculoSituacaoEstoque(int $oportunidadeId): array {
+    $db = getDB();
+    $st = $db->prepare("SELECT etapa, veiculo_placa, COALESCE(oculto_estoque,0) AS oculto, COALESCE(oculto_estoque_motivo,'') AS motivo FROM oportunidades WHERE id = ?");
+    $st->execute([$oportunidadeId]);
+    $op = $st->fetch();
+    if (!$op || $op['etapa'] !== 'fechado') return ['estado' => 'fora'];
+
+    $stV = $db->prepare("SELECT id, etapa, comprador_nome, tipo_contrato FROM vendas vx WHERE vx.oportunidade_id = ?
+        AND ((vx.etapa IN ('negociacao','contrato_enviado','vendido')) OR (vx.etapa != 'cancelada' AND EXISTS (SELECT 1 FROM contratos cva WHERE cva.venda_id = vx.id AND cva.tipo = 'venda' AND cva.status = 'assinado')))
+        ORDER BY id DESC LIMIT 1");
+    $stV->execute([$oportunidadeId]);
+    $venda = $stV->fetch() ?: null;
+    if ($venda) return ['estado' => $venda['etapa'] === 'vendido' ? 'vendido' : 'em_negociacao', 'venda' => $venda];
+
+    if ((int)$op['oculto'] === 1) {
+        return ['estado' => str_starts_with($op['motivo'], 'Cadastro duplicado') ? 'duplicado' : 'oculto', 'motivo' => $op['motivo']];
+    }
+    if (carroReservaVeiculoBloqueado($oportunidadeId)) return ['estado' => 'reserva', 'reserva' => carroReservaAtualDoVeiculo($oportunidadeId)];
+    $principal = veiculoPrincipalPorPlaca((string)$op['veiculo_placa']);
+    if ($principal !== null && $principal !== $oportunidadeId) return ['estado' => 'duplicado', 'principal_id' => $principal];
+    if (!veiculoDisponivelParaVenda($oportunidadeId)) return ['estado' => 'duplicado'];
+    return ['estado' => 'disponivel'];
+}
+
+/**
+ * Venda 'vendido' → cancelada (o carro voltou pra Fastcar). Mesma regra do
+ * "🔙 Voltou pra Fastcar" da Frota: mudarEtapaVenda() grava histórico e cancela
+ * as parcelas futuras; o que já foi pago fica. Reexibe o carro se estava oculto.
+ */
+function registrarDevolucaoVeiculo(int $vendaId, string $motivo, int $userId, string $userNome): array {
+    $db = getDB();
+    $st = $db->prepare("SELECT id, oportunidade_id, etapa FROM vendas WHERE id = ?");
+    $st->execute([$vendaId]);
+    $v = $st->fetch();
+    if (!$v || $v['etapa'] !== 'vendido') return ['ok' => false, 'erro' => 'Essa venda não está como vendida — nada a devolver.'];
+    $motivo = trim($motivo);
+    if ($motivo === '') return ['ok' => false, 'erro' => 'Informe o motivo da devolução.'];
+    try {
+        mudarEtapaVenda($vendaId, 'cancelada', $userId, 'Devolução — veículo voltou pra Fastcar: ' . $motivo);
+        $opId = (int)$v['oportunidade_id'];
+        $db->prepare("UPDATE oportunidades SET oculto_estoque = 0, oculto_estoque_motivo = '', updated_at = datetime('now','localtime')
+                      WHERE id = ? AND COALESCE(oculto_estoque, 0) = 1 AND COALESCE(oculto_estoque_motivo, '') NOT LIKE 'Cadastro duplicado%'")->execute([$opId]);
+        if (function_exists('auditoriaRegistrar')) {
+            auditoriaRegistrar('veiculo_devolvido', $userId, $userNome, 'oportunidade', $opId, "Venda #{$vendaId} desfeita (devolução). Motivo: {$motivo}");
+        }
+        return ['ok' => true, 'oportunidade_id' => $opId];
+    } catch (Throwable $e) {
+        return ['ok' => false, 'erro' => $e->getMessage()];
+    }
+}
