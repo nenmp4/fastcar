@@ -376,12 +376,15 @@ function buscarVendaAnteriorComDocumentos(int $vendaId): ?array {
         SELECT v.id, v.etapa, v.comprador_nome, o.veiculo_marca, o.veiculo_modelo, o.veiculo_placa,
                COUNT(d.id) AS qtd_docs
         FROM vendas v
-        JOIN venda_documentos d ON d.venda_id = v.id AND d.tipo IN ({$ph})
+        LEFT JOIN venda_documentos d ON d.venda_id = v.id AND d.tipo IN ({$ph})
              AND (d.arquivo_url != '' OR d.drive_file_id != '')
         LEFT JOIN oportunidades o ON o.id = v.oportunidade_id
         WHERE v.id != ? AND (" . implode(' OR ', $conds) . ")
         GROUP BY v.id
-        ORDER BY v.id DESC
+        -- 08/12/2026: venda antiga sem documento (CRM antigo) também serve, se tiver dados do comprador.
+        HAVING COUNT(d.id) > 0 OR TRIM(COALESCE(v.comprador_cpf,'')) != '' OR TRIM(COALESCE(v.comprador_endereco,'')) != ''
+            OR TRIM(COALESCE(v.comprador_rg,'')) != ''
+        ORDER BY (COUNT(d.id) > 0) DESC, v.id DESC
         LIMIT 1
     ";
     $st = $db->prepare($sql);
@@ -401,7 +404,7 @@ function buscarVendaAnteriorComDocumentos(int $vendaId): ?array {
 function aproveitarDocumentosVendaAnterior(int $vendaId, int $origemId): array {
     $anterior = buscarVendaAnteriorComDocumentos($vendaId);
     if (!$anterior || (int)$anterior['id'] !== $origemId) {
-        return ['ok' => false, 'erro' => 'Não achei outra venda desse mesmo cliente (CPF/telefone) com documentos.'];
+        return ['ok' => false, 'erro' => 'Não achei outra venda desse mesmo cliente (CPF/telefone) com documentos ou dados.'];
     }
     $db = getDB();
     garantirLinhasDocumentosVenda($vendaId);

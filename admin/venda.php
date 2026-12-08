@@ -664,7 +664,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (!$ra['ok']) {
                     $erro = '♻️ ' . $ra['erro'];
                 } elseif (!$ra['copiados'] && !$ra['dados']) {
-                    $sucesso = '♻️ Nada a aproveitar — os documentos desta venda já estão anexados.';
+                    $sucesso = '♻️ Nada a aproveitar — os documentos e dados desta venda já estão preenchidos.';
                 } else {
                     $sucesso = '♻️ Aproveitado da venda #' . (int)$_POST['origem_venda_id'] . ': '
                         . ($ra['copiados'] ? implode(' e ', array_map(fn($r) => trim(strtok($r, '(')), $ra['copiados'])) : 'nenhum documento novo')
@@ -672,7 +672,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     try {
                         $db->prepare("INSERT INTO venda_historico (venda_id, etapa_anterior, etapa_nova, responsavel_id, observacao) VALUES (?, ?, ?, ?, ?)")
                            ->execute([$id, $v['etapa'], $v['etapa'], $_SESSION['admin_id'] ?? null,
-                               'Documentos do comprador aproveitados da venda #' . (int)$_POST['origem_venda_id'] . '.']);
+                               'Documentos/dados do comprador aproveitados da venda #' . (int)$_POST['origem_venda_id'] . '.']);
                     } catch (Throwable $e) {}
                 }
             } elseif ($acao === 'puxar_docs_crm_antigo') {
@@ -1394,19 +1394,22 @@ $percentualFipe = ($v['valor_fipe_referencia'] && $v['preco_venda'])
         $vendaAnteriorDocs = (!$vendaTravada && ($_SESSION['admin_perfil'] ?? '') !== 'supervisor')
             ? buscarVendaAnteriorComDocumentos($id) : null;
         $faltaDocComprador = !documentoVendaJaEnviado($id, 'cnh') || !documentoVendaJaEnviado($id, 'comprovante_endereco');
+        $faltaDadoComprador = trim((string)$v['comprador_cpf']) === '' || trim((string)$v['comprador_endereco']) === ''
+            || trim((string)$v['comprador_rg']) === '' || count(preg_split('/\s+/', trim((string)$v['comprador_nome']), -1, PREG_SPLIT_NO_EMPTY)) < 2;
+        $anteriorTemDocs = $vendaAnteriorDocs && (int)$vendaAnteriorDocs['qtd_docs'] > 0;
     ?>
-    <?php if ($vendaAnteriorDocs && $faltaDocComprador): ?>
+    <?php if ($vendaAnteriorDocs && (($faltaDocComprador && $anteriorTemDocs) || $faltaDadoComprador)): ?>
         <form method="post" style="margin:0 0 10px;padding:10px 12px;border:1px solid var(--borda);border-radius:var(--raio);background:var(--azul-claro)">
             <?= csrfField() ?>
             <input type="hidden" name="acao" value="aproveitar_docs_venda_anterior">
             <input type="hidden" name="origem_venda_id" value="<?= (int)$vendaAnteriorDocs['id'] ?>">
-            <strong>♻️ Esse cliente já tem documentos na venda #<?= (int)$vendaAnteriorDocs['id'] ?></strong>
+            <strong>♻️ Esse cliente já tem <?= $anteriorTemDocs ? 'documentos' : 'dados' ?> na venda #<?= (int)$vendaAnteriorDocs['id'] ?></strong>
             <small style="display:block;color:var(--texto-fraco);margin:2px 0 6px">
                 <?= e(trim(($vendaAnteriorDocs['veiculo_marca'] ?? '') . ' ' . ($vendaAnteriorDocs['veiculo_modelo'] ?? '') . ' ' . ($vendaAnteriorDocs['veiculo_placa'] ?? ''))) ?>
                 — <?= e(etapaVendaLabel($vendaAnteriorDocs['etapa'])) ?>.
-                Usa a mesma CNH/RG e comprovante de endereço (sem o cliente mandar de novo) e completa os dados vazios do comprador. Nunca substitui documento já anexado aqui.
+                <?= $anteriorTemDocs ? 'Usa a mesma CNH/RG e comprovante de endereço (sem o cliente mandar de novo) e completa os dados vazios do comprador. Nunca substitui documento já anexado aqui.' : 'Completa os dados vazios do comprador (CPF, RG, CNH, endereço, e-mail, profissão…). Os documentos ele manda de novo pelo link, ou use "📥 Puxar documentos do CRM antigo".' ?>
             </small>
-            <button type="submit" class="btn" style="width:auto;margin-top:0">♻️ Aproveitar documentos da venda #<?= (int)$vendaAnteriorDocs['id'] ?></button>
+            <button type="submit" class="btn" style="width:auto;margin-top:0">♻️ Puxar <?= $anteriorTemDocs ? 'documentos e dados' : 'dados do cliente' ?> da venda #<?= (int)$vendaAnteriorDocs['id'] ?></button>
         </form>
     <?php endif; ?>
 
