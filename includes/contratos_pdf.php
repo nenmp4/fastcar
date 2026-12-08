@@ -1685,3 +1685,74 @@ function gerarPdfTermoDebitosVeiculo(array $c, float $valor, string $descricao, 
     $pdf->Output('F', $caminho);
     return $caminho;
 }
+
+/**
+ * Dados pra indicação de condutor (multa) — 08/12/2026, "listagem veículos
+ * mostrar cnh e indicação de condutor". Folha de apoio pra preencher o
+ * formulário oficial que vem junto da notificação de autuação: dados do
+ * comprador (condutor), do veículo e desde quando ele está com o carro,
+ * com campos em branco pro auto de infração e as assinaturas. Nunca vai pra
+ * ZapSign; só imprime. Chamado por admin/indicacao_condutor.php.
+ *
+ * @param array $c comprador_nome/cpf/cnh/rg/endereco/telefone, veiculo_marca/
+ *                 modelo/ano/placa/renavam/chassi, desde (Y-m-d|null),
+ *                 contrato (texto), contrato_assinado (bool)
+ */
+function gerarPdfIndicacaoCondutor(array $c): string {
+    $linha = '________________________________________';
+    $ou = fn($v) => trim((string)$v) !== '' ? (string)$v : $linha;
+
+    $pdf = _pdfNovo();
+    _pdfCabecalho($pdf, 'DADOS PARA INDICAÇÃO DO CONDUTOR — INFRAÇÃO DE TRÂNSITO');
+
+    _pdfCorpo($pdf,
+        'Folha de apoio para preencher o Formulário de Identificação do Condutor Infrator que acompanha a notificação ' .
+        'de autuação. Anexar cópia da CNH do condutor e do documento do proprietário, conforme pedido na notificação, ' .
+        'e enviar dentro do prazo indicado nela.'
+    );
+    $pdf->Ln(3);
+    $pdf->SetFont('Helvetica', 'B', 10);
+    $pdf->Cell(0, 6, _pdfTexto('CONDUTOR (POSSUIDOR DO VEÍCULO)'), 0, 1, 'L');
+    _pdfLinhaResumo($pdf, 'Nome', $ou($c['comprador_nome'] ?? ''));
+    _pdfLinhaResumo($pdf, 'CPF', $ou($c['comprador_cpf'] ?? ''));
+    _pdfLinhaResumo($pdf, 'CNH nº (registro)', $ou($c['comprador_cnh'] ?? ''));
+    _pdfLinhaResumo($pdf, 'RG', $ou($c['comprador_rg'] ?? ''));
+    _pdfLinhaResumo($pdf, 'Endereço', $ou($c['comprador_endereco'] ?? ''));
+    _pdfLinhaResumo($pdf, 'Telefone', $ou($c['comprador_telefone'] ?? ''));
+    $desde = !empty($c['desde']) ? date('d/m/Y', strtotime($c['desde'])) . (!empty($c['contrato_assinado']) ? ' (contrato assinado)' : '') : $linha;
+    _pdfLinhaResumo($pdf, 'Com o veículo desde', $desde);
+    _pdfLinhaResumo($pdf, 'Contrato', $ou($c['contrato'] ?? ''));
+
+    $pdf->Ln(3);
+    $pdf->SetFont('Helvetica', 'B', 10);
+    $pdf->Cell(0, 6, _pdfTexto('VEÍCULO'), 0, 1, 'L');
+    _pdfLinhaResumo($pdf, 'Marca / modelo / ano', $ou(trim(($c['veiculo_marca'] ?? '') . ' ' . ($c['veiculo_modelo'] ?? '') . ' ' . ($c['veiculo_ano'] ?? ''))));
+    _pdfLinhaResumo($pdf, 'Placa', $ou($c['veiculo_placa'] ?? ''));
+    _pdfLinhaResumo($pdf, 'RENAVAM / chassi', $ou($c['veiculo_renavam'] ?? '') . ' / ' . $ou($c['veiculo_chassi'] ?? ''));
+
+    $pdf->Ln(3);
+    $pdf->SetFont('Helvetica', 'B', 10);
+    $pdf->Cell(0, 6, _pdfTexto('INFRAÇÃO (copiar da notificação)'), 0, 1, 'L');
+    _pdfLinhaResumo($pdf, 'Nº do auto de infração', $linha);
+    _pdfLinhaResumo($pdf, 'Data e hora da infração', $linha);
+    _pdfLinhaResumo($pdf, 'Local', $linha);
+    _pdfLinhaResumo($pdf, 'Prazo pra indicar', $linha);
+
+    $pdf->Ln(8);
+    if ($pdf->GetY() > 245) $pdf->AddPage();
+    $pdf->SetFont('Helvetica', '', 9);
+    $pdf->Cell(0, 6, _pdfTexto('Local e data: ______________________________, ______ de ____________________ de ________.'), 0, 1, 'L');
+    $pdf->Ln(14);
+    $y = $pdf->GetY();
+    $pdf->Line(20, $y, 95, $y);
+    $pdf->Line(115, $y, 190, $y);
+    $pdf->SetXY(20, $y + 1);
+    $pdf->MultiCell(75, 4, _pdfTexto("Condutor\n" . trim((string)($c['comprador_nome'] ?? ''))), 0, 'C');
+    $pdf->SetXY(115, $y + 1);
+    $pdf->MultiCell(75, 4, _pdfTexto("Proprietário / possuidor\nFASTCAR SOLUTIONS LTDA"), 0, 'C');
+
+    _pdfRodapeEndereco($pdf);
+    $caminho = tempnam(sys_get_temp_dir(), 'condutor_') . '.pdf';
+    $pdf->Output('F', $caminho);
+    return $caminho;
+}

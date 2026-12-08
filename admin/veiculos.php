@@ -236,6 +236,17 @@ if ($filtroDataAtivo) {
 if (!$mostrarIncompletos) {
     $where .= " AND NOT {$condIncompletoImportAntigo}";
 }
+// 08/12/2026, "listagem veículos mostrar cnh e indicação de condutor" —
+// carro vendido cujo comprador ainda não tem nº da CNH (sem ela não dá pra
+// indicar o condutor numa multa). EXISTS pra valer em toda query da tela.
+$condVendidoSemCnh = "EXISTS (SELECT 1 FROM vendas vc WHERE vc.oportunidade_id = o.id AND vc.etapa = 'vendido'
+    AND LENGTH(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(vc.comprador_cnh, ''), '.', ''), '-', ''), ' ', ''), '/', '')) < 9)";
+$fCnh = ($_GET['cnh'] ?? '') === 'falta';
+if ($fCnh) {
+    $where .= " AND {$condVendidoSemCnh}";
+}
+$totalVendidoSemCnh = (int)$db->query("SELECT COUNT(*) FROM oportunidades o WHERE o.etapa = 'fechado'
+    AND COALESCE(o.oculto_estoque_motivo, '') NOT LIKE 'Cadastro duplicado%' AND {$condVendidoSemCnh}")->fetchColumn();
 
 // 27/10/2026, "adicionar coluna cidade/estado e mostrar quantos" — cidade/UF
 // do vendedor (clientes.cidade/estado). Contagem por UF/cidade respeita os
@@ -270,6 +281,9 @@ $sql = "
     SELECT o.*, c.nome AS cliente_nome, c.telefone AS cliente_telefone, c.cidade AS cliente_cidade, c.estado AS cliente_estado,
            vd.id AS venda_id, vd.etapa AS venda_etapa, vd.tipo_contrato AS venda_tipo_contrato,
            vd.comprador_nome AS venda_comprador_nome, vd.comprador_telefone AS venda_comprador_telefone, vd.data_venda AS venda_data,
+           vd.comprador_cpf AS venda_comprador_cpf, vd.comprador_cnh AS venda_comprador_cnh,
+           vd.comprador_rg AS venda_comprador_rg, vd.comprador_endereco AS venda_comprador_endereco,
+           (SELECT MAX(ct.assinado_em) FROM contratos ct WHERE ct.venda_id = vd.id AND ct.tipo = 'venda' AND ct.status = 'assinado') AS venda_assinada_em,
            -- 09/11/2026 — última venda desfeita por devolução (voltou pra Fastcar).
            (SELECT vx.comprador_nome || '|' || COALESCE(vx.updated_at, '') || '|' || vx.id FROM vendas vx
              WHERE vx.oportunidade_id = o.id AND vx.etapa = 'cancelada' AND vx.data_venda IS NOT NULL
@@ -386,6 +400,17 @@ details.frota-ba-form input { width: 100%; }
 .tabela-frota .frota-sub { color: var(--texto-fraco); font-size: 12px; overflow-wrap: anywhere; }
 .tabela-frota .frota-nowrap { white-space: nowrap; }
 .tabela-frota .badge { white-space: nowrap; }
+.frota-chip-cnh { display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--laranja); background: var(--laranja-bg); color: var(--laranja); font-weight: 600; font-size: 14px; text-decoration: none; }
+.frota-chip-cnh.ativo { box-shadow: 0 0 0 2px var(--laranja); }
+.tabela-frota tr.linha-sem-cnh td { background: var(--laranja-bg); }
+.tabela-frota tr.linha-sem-cnh td:first-child { box-shadow: inset 4px 0 0 var(--laranja); }
+.frota-cnh-falta { padding: 6px 8px; border: 2px solid var(--laranja); border-radius: var(--raio); background: var(--superficie); }
+.frota-cnh-falta strong { color: var(--laranja); font-size: 13px; display: block; }
+.frota-cnh-falta a { font-size: 13px; font-weight: 600; }
+.btn-condutor { display: inline-flex; align-items: center; min-height: 40px; margin: 0; padding: 6px 12px; border-radius: var(--raio); border: 1px solid var(--azul); background: var(--azul); color: #fff; font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: none; white-space: nowrap; box-shadow: none; }
+.btn-condutor.sec { background: var(--superficie); color: var(--azul); }
+.btn-condutor:disabled { background: var(--fundo); border-color: var(--borda); color: var(--texto-fraco); cursor: not-allowed; }
+@media (max-width: 700px) { .btn-condutor { min-height: 44px; } }
 </style>
 </head>
 <body>
@@ -411,6 +436,13 @@ details.frota-ba-form input { width: 100%; }
         <input type="text" name="busca" value="<?= e($busca) ?>" placeholder="Placa, chassi, marca/modelo ou vendedor...">
         <button type="submit">Buscar</button>
     </form>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px">
+        <?php if ($fCnh): ?>
+            <a class="btn" style="width:auto" href="?<?= e(http_build_query(array_diff_key($_GET, ['cnh' => 1, 'pagina' => 1]))) ?>">✖ Tirar filtro "Vendido sem CNH"</a>
+        <?php endif; ?>
+        <a class="frota-chip-cnh<?= $fCnh ? ' ativo' : '' ?>" href="?<?= e(http_build_query(array_merge(array_diff_key($_GET, ['pagina' => 1]), ['cnh' => 'falta']))) ?>"
+           title="Carro vendido cujo comprador ainda não tem o nº da CNH cadastrado — sem ela não dá pra indicar condutor de multa">⚠️ Vendido sem CNH (<?= $totalVendidoSemCnh ?>)</a>
+    </div>
     <?php if ($repetidosFrota): ?>
         <div class="alerta-erro" style="margin-top:10px">
             ⚠️ Carro cadastrado mais de uma vez — clique pra ver só os cadastros dele:
@@ -508,12 +540,12 @@ details.frota-ba-form input { width: 100%; }
         <thead>
             <tr>
                 <th>Veículo</th><th>Comprado de</th><th>Compra</th>
-                <th>Contrato / Financiamento</th><th>Condição</th><th>Venda</th><th>Vendido para</th><th>Ações</th>
+                <th>Contrato / Financiamento</th><th>Condição</th><th>Venda</th><th>Vendido para</th><th>🪪 CNH do comprador</th><th>📄 Indicação de condutor</th><th>Ações</th>
             </tr>
         </thead>
         <tbody>
         <?php if (!$veiculos): ?>
-            <tr><td colspan="8"><?= $busca ? 'Nenhum veículo encontrado pra essa busca.' : 'Nenhum veículo comprado ainda.' ?></td></tr>
+            <tr><td colspan="10"><?= $fCnh ? 'Nenhum carro vendido sem CNH. ✅' : ($busca ? 'Nenhum veículo encontrado pra essa busca.' : 'Nenhum veículo comprado ainda.') ?></td></tr>
         <?php endif; ?>
         <?php foreach ($veiculos as $v): ?>
             <?php
@@ -523,7 +555,8 @@ details.frota-ba-form input { width: 100%; }
             $faixaAlerta = ($v['financiamento_quitado'] || $sofreuBusca) ? null : frotaPrazoFaixa($diasFastcar);
             $riscoBanco = !$v['financiamento_quitado'] && !$sofreuBusca && frotaPrazoEhRisco($diasFastcar, $v['veiculo_ano']);
             ?>
-            <tr<?= $riscoBanco ? ' class="linha-risco-banco"' : ($v['incompleto_import_antigo'] ? ' class="linha-sem-vinculo"' : '') ?>>
+            <?php $semCnhLinha = $v['venda_id'] !== null && $v['venda_etapa'] === 'vendido' && !cnhNumeroPreenchido($v['venda_comprador_cnh'] ?? ''); ?>
+            <tr<?= $riscoBanco ? ' class="linha-risco-banco"' : ($v['incompleto_import_antigo'] ? ' class="linha-sem-vinculo"' : ($semCnhLinha ? ' class="linha-sem-cnh"' : '')) ?>>
                 <td>
                     <a class="frota-veiculo" href="/admin/oportunidade.php?id=<?= (int)$v['id'] ?>"><?= e(trim($v['veiculo_marca'] . ' ' . $v['veiculo_modelo'])) ?: '—' ?> <?= e($v['veiculo_ano']) ?></a>
                     <br><?php if (trim((string)$v['veiculo_placa']) !== ''): ?><span class="placa-mercosul pm-sm" style="margin-top:4px"><span class="pm-faixa">BRASIL</span><span class="pm-num"><?= e(strtoupper((string)$v['veiculo_placa'])) ?></span></span><?php else: ?><small class="frota-sub">— sem placa</small><?php endif; ?>
@@ -652,6 +685,56 @@ details.frota-ba-form input { width: 100%; }
                         <?php if ((int)$devVendaId > 0): ?><br><a href="/admin/venda.php?id=<?= (int)$devVendaId ?>" class="btn-texto">📄 Abrir negociação</a><?php endif; ?>
                     <?php endif; ?>
                 </td>
+                <?php
+                    $temVendaAtiva = $v['venda_id'] !== null;
+                    $vendidoAgora = $temVendaAtiva && $v['venda_etapa'] === 'vendido';
+                    $cnhOk = $temVendaAtiva && cnhNumeroPreenchido($v['venda_comprador_cnh'] ?? '');
+                    $desdeCondutor = $v['venda_assinada_em'] ?: ($v['venda_data'] ?? null);
+                    $textoCondutor = '';
+                    if ($vendidoAgora && $cnhOk) {
+                        $linhasCond = [
+                            'Condutor: ' . trim((string)$v['venda_comprador_nome']),
+                            'CPF: ' . trim((string)$v['venda_comprador_cpf']),
+                            'CNH nº: ' . trim((string)$v['venda_comprador_cnh']),
+                        ];
+                        if (trim((string)$v['venda_comprador_rg']) !== '') $linhasCond[] = 'RG: ' . trim((string)$v['venda_comprador_rg']);
+                        if (trim((string)$v['venda_comprador_endereco']) !== '') $linhasCond[] = 'Endereço: ' . trim((string)$v['venda_comprador_endereco']);
+                        $linhasCond[] = 'Veículo: ' . trim($v['veiculo_marca'] . ' ' . $v['veiculo_modelo'] . ' ' . (string)($v['veiculo_ano'] ?? '')) . ($v['veiculo_placa'] ? ' — placa ' . $v['veiculo_placa'] : '');
+                        if ($desdeCondutor) $linhasCond[] = 'Com o veículo desde: ' . date('d/m/Y', strtotime($desdeCondutor)) . ($v['venda_assinada_em'] ? ' (contrato assinado)' : '');
+                        $textoCondutor = implode("\n", $linhasCond);
+                    }
+                ?>
+                <td data-label="CNH do comprador" class="<?= $vendidoAgora && !$cnhOk ? 'frota-cnh-falta-cel' : '' ?>">
+                    <?php if (!$temVendaAtiva): ?>
+                        <small class="frota-sub">—</small>
+                    <?php elseif ($cnhOk): ?>
+                        <span class="frota-placa"><?= e((string)$v['venda_comprador_cnh']) ?></span>
+                        <br><span class="badge <?= $vendidoAgora ? 'badge-ok' : 'badge-info' ?>"><?= $vendidoAgora ? '✅ CNH ok' : 'preenchida' ?></span>
+                    <?php elseif ($vendidoAgora): ?>
+                        <div class="frota-cnh-falta">
+                            <strong>⚠️ Falta CNH</strong>
+                            <a href="/admin/venda.php?id=<?= (int)$v['venda_id'] ?>">Preencher na venda →</a>
+                        </div>
+                    <?php else: ?>
+                        <small class="frota-sub">ainda não informada</small>
+                    <?php endif; ?>
+                </td>
+                <td data-label="Indicação de condutor">
+                    <?php if ($vendidoAgora && $cnhOk): ?>
+                        <div style="display:flex;flex-wrap:wrap;gap:6px">
+                            <button type="button" class="btn-condutor" data-texto="<?= e($textoCondutor) ?>" onclick="copiarCondutor(this)">📋 Copiar dados</button>
+                            <a class="btn-condutor sec" href="/admin/indicacao_condutor.php?venda=<?= (int)$v['venda_id'] ?>" target="_blank" rel="noopener">🖨️ Formulário</a>
+                        </div>
+                        <?php if ($desdeCondutor): ?><small class="frota-sub" style="display:block;margin-top:4px">Com o carro desde <?= e(date('d/m/Y', strtotime($desdeCondutor))) ?></small><?php endif; ?>
+                    <?php elseif ($vendidoAgora): ?>
+                        <button type="button" class="btn-condutor" disabled>📋 Copiar dados</button>
+                        <small style="display:block;margin-top:4px;color:var(--laranja)">Sem CNH não dá pra indicar condutor</small>
+                    <?php elseif ($temVendaAtiva): ?>
+                        <small class="frota-sub">— só depois de vendido</small>
+                    <?php else: ?>
+                        <small><strong>FASTCAR</strong> (carro no estoque)</small>
+                    <?php endif; ?>
+                </td>
                 <td class="frota-nowrap">
                     <a href="/admin/oportunidade.php?id=<?= (int)$v['id'] ?>">Abrir →</a>
                     <a href="/admin/veiculo_historico.php?id=<?= (int)$v['id'] ?>" title="Histórico do veículo" style="margin-left:6px">⚙️</a>
@@ -677,5 +760,19 @@ details.frota-ba-form input { width: 100%; }
 <?php include __DIR__ . '/_confirm_dialog.php'; ?>
 <?php include __DIR__ . '/_historico_modal.php'; ?>
 <?php include __DIR__ . '/_zapi_status.php'; ?>
+<script>
+// Copia os dados do condutor (comprador) pra colar no formulário de indicação de multa.
+function copiarCondutor(btn) {
+    var texto = btn.getAttribute('data-texto') || '';
+    var ok = function () { var t = btn.textContent; btn.textContent = '✅ Copiado!'; setTimeout(function () { btn.textContent = t; }, 2000); };
+    if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(texto).then(ok).catch(function () { copiarCondutorFallback(texto); ok(); });
+    } else { copiarCondutorFallback(texto); ok(); }
+}
+function copiarCondutorFallback(texto) {
+    var ta = document.createElement('textarea'); ta.value = texto; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (e) {} document.body.removeChild(ta);
+}
+</script>
 </body>
 </html>

@@ -108,7 +108,7 @@ if (($_SESSION['admin_perfil'] ?? '') === 'vendedor') {
         // 27/10/2026 — busca FIPE pela placa no card "📊 Valor FIPE do veículo" da venda.
         'fipe_ajax.php',
         // 27/10/2026 — PDF do termo de retirada amigável (admin/venda.php).
-        'termo_retirada.php', 'termo_debitos.php',
+        'termo_retirada.php', 'termo_debitos.php', 'indicacao_condutor.php',
         // 26/09/2026 — leitura de CRLV por IA no modal "Vender na
         // Promissória" (admin/vendas.php, "cadastrar veículo novo").
         'veiculo_crlv_ajax.php',
