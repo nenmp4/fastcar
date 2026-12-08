@@ -48,7 +48,7 @@ $promRepetir = null; // Quadro-Resumo reexibido aguardando confirmação da comi
 
 const VENDA_ACOES_TRAVADAS = ['vincular_veiculo', 'atualizar_comprador', 'atualizar_condicoes', 'salvar_entrada_partes',
     'salvar_bem_troca', 'gerar_parcelamento', 'cancelar_parcelamento', 'gerar_contrato', 'gerar_contrato_preview',
-    'excluir_contrato_preview', 'enviar_link_documentos_venda', 'confirmar_documento_staff_venda', 'mudar_etapa',
+    'excluir_contrato_preview', 'enviar_link_documentos_venda', 'confirmar_documento_staff_venda', 'aproveitar_docs_venda_anterior', 'mudar_etapa',
     'nao_qualificado', 'atualizar_proxima_acao', 'preencher_pelos_documentos', 'salvar_testemunha2', 'salvar_locacao', 'salvar_promissoria', 'salvar_fipe_venda',
     'salvar_posse', 'trocar_modelo_contrato'];
 // 30/10/2026 — trava também com contrato de venda assinado, mesmo antes de
@@ -656,6 +656,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             . ($rm['cancelou'] ? '. Esta venda foi cancelada (importada por engano).'
                                 : '. Agora suba o contrato de VENDA e preencha o comprador (pra quem o carro foi vendido) logo abaixo.');
                     }
+                }
+            } elseif ($acao === 'aproveitar_docs_venda_anterior') {
+                // 08/12/2026, troca de veículo: aproveita CNH/RG e comprovante
+                // da venda anterior do mesmo cliente (mesmo arquivo, sem re-upload).
+                $ra = aproveitarDocumentosVendaAnterior($id, (int)($_POST['origem_venda_id'] ?? 0));
+                if (!$ra['ok']) {
+                    $erro = '♻️ ' . $ra['erro'];
+                } elseif (!$ra['copiados'] && !$ra['dados']) {
+                    $sucesso = '♻️ Nada a aproveitar — os documentos desta venda já estão anexados.';
+                } else {
+                    $sucesso = '♻️ Aproveitado da venda #' . (int)$_POST['origem_venda_id'] . ': '
+                        . ($ra['copiados'] ? implode(' e ', array_map(fn($r) => trim(strtok($r, '(')), $ra['copiados'])) : 'nenhum documento novo')
+                        . ($ra['dados'] ? ' — dados do comprador completados (' . implode(', ', $ra['dados']) . ')' : '') . '.';
+                    try {
+                        $db->prepare("INSERT INTO venda_historico (venda_id, etapa_anterior, etapa_nova, responsavel_id, observacao) VALUES (?, ?, ?, ?, ?)")
+                           ->execute([$id, $v['etapa'], $v['etapa'], $_SESSION['admin_id'] ?? null,
+                               'Documentos do comprador aproveitados da venda #' . (int)$_POST['origem_venda_id'] . '.']);
+                    } catch (Throwable $e) {}
                 }
             } elseif ($acao === 'puxar_docs_crm_antigo') {
                 // 05/11/2026, "botão pra puxar documentos da venda do antigo CRM".
@@ -1369,6 +1387,26 @@ $percentualFipe = ($v['valor_fipe_referencia'] && $v['preco_venda'])
             <input type="hidden" name="acao" value="preencher_pelos_documentos">
             <button type="submit" class="btn" style="width:auto">🤖 Preencher dados do comprador pelos documentos</button>
             <small style="display:block;color:var(--texto-fraco)">Lê a CNH/RG e o comprovante já enviados e completa nome, CPF, RG, CNH e endereço que estiverem vazios.</small>
+        </form>
+    <?php endif; ?>
+
+    <?php
+        $vendaAnteriorDocs = (!$vendaTravada && ($_SESSION['admin_perfil'] ?? '') !== 'supervisor')
+            ? buscarVendaAnteriorComDocumentos($id) : null;
+        $faltaDocComprador = !documentoVendaJaEnviado($id, 'cnh') || !documentoVendaJaEnviado($id, 'comprovante_endereco');
+    ?>
+    <?php if ($vendaAnteriorDocs && $faltaDocComprador): ?>
+        <form method="post" style="margin:0 0 10px;padding:10px 12px;border:1px solid var(--borda);border-radius:var(--raio);background:var(--azul-claro)">
+            <?= csrfField() ?>
+            <input type="hidden" name="acao" value="aproveitar_docs_venda_anterior">
+            <input type="hidden" name="origem_venda_id" value="<?= (int)$vendaAnteriorDocs['id'] ?>">
+            <strong>♻️ Esse cliente já tem documentos na venda #<?= (int)$vendaAnteriorDocs['id'] ?></strong>
+            <small style="display:block;color:var(--texto-fraco);margin:2px 0 6px">
+                <?= e(trim(($vendaAnteriorDocs['veiculo_marca'] ?? '') . ' ' . ($vendaAnteriorDocs['veiculo_modelo'] ?? '') . ' ' . ($vendaAnteriorDocs['veiculo_placa'] ?? ''))) ?>
+                — <?= e(etapaVendaLabel($vendaAnteriorDocs['etapa'])) ?>.
+                Usa a mesma CNH/RG e comprovante de endereço (sem o cliente mandar de novo) e completa os dados vazios do comprador. Nunca substitui documento já anexado aqui.
+            </small>
+            <button type="submit" class="btn" style="width:auto;margin-top:0">♻️ Aproveitar documentos da venda #<?= (int)$vendaAnteriorDocs['id'] ?></button>
         </form>
     <?php endif; ?>
 

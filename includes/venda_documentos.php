@@ -344,3 +344,117 @@ function preencherCompradorPelosDocumentos(int $vendaId): array {
     if (!$lidos && !$avisos) return ['ok' => false, 'erro' => 'Nenhum documento do comprador (CNH/RG ou comprovante) foi enviado ainda.'];
     return ['ok' => true, 'preenchidos' => $preenchidos, 'avisos' => $avisos];
 }
+
+/**
+ * 08/12/2026, "cliente vai trocar de veículo, refaz o contrato — dá pra
+ * aproveitar documentação do cliente". Acha a venda MAIS RECENTE do mesmo
+ * comprador (CPF, senão telefone) que já tenha CNH/RG ou comprovante de
+ * endereço anexado. Nunca a própria venda.
+ */
+function buscarVendaAnteriorComDocumentos(int $vendaId): ?array {
+    $db = getDB();
+    $st = $db->prepare("SELECT comprador_cpf, comprador_telefone FROM vendas WHERE id = ?");
+    $st->execute([$vendaId]);
+    $v = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$v) return null;
+    $cpf = preg_replace('/\D/', '', (string)$v['comprador_cpf']);
+    $tel = preg_replace('/\D/', '', (string)$v['comprador_telefone']);
+    $conds = [];
+    $params = [];
+    if (strlen($cpf) === 11 || strlen($cpf) === 14) {
+        $conds[] = "REPLACE(REPLACE(REPLACE(v.comprador_cpf,'.',''),'-',''),'/','') = ?";
+        $params[] = $cpf;
+    }
+    if (strlen($tel) >= 10) {
+        $conds[] = "v.comprador_telefone = ?";
+        $params[] = $tel;
+    }
+    if (!$conds) return null;
+    $tipos = array_keys(TIPOS_DOCUMENTOS_COMPRADOR);
+    $ph = implode(',', array_fill(0, count($tipos), '?'));
+    $sql = "
+        SELECT v.id, v.etapa, v.comprador_nome, o.veiculo_marca, o.veiculo_modelo, o.veiculo_placa,
+               COUNT(d.id) AS qtd_docs
+        FROM vendas v
+        JOIN venda_documentos d ON d.venda_id = v.id AND d.tipo IN ({$ph})
+             AND (d.arquivo_url != '' OR d.drive_file_id != '')
+        LEFT JOIN oportunidades o ON o.id = v.oportunidade_id
+        WHERE v.id != ? AND (" . implode(' OR ', $conds) . ")
+        GROUP BY v.id
+        ORDER BY v.id DESC
+        LIMIT 1
+    ";
+    $st = $db->prepare($sql);
+    $st->execute(array_merge($tipos, [$vendaId], $params));
+    $r = $st->fetch(PDO::FETCH_ASSOC);
+    return $r ?: null;
+}
+
+/**
+ * Copia pra $vendaId os documentos do comprador (CNH/RG, comprovante) da venda
+ * $origemId — mesma referência de arquivo (drive_file_id/arquivo_url), sem
+ * re-upload. Nunca substitui documento já anexado na venda nova. Também
+ * completa os dados pessoais vazios do comprador (fill-if-empty). Só copia de
+ * uma venda do MESMO comprador (CPF ou telefone confere) — nunca confia no id
+ * vindo do formulário sozinho.
+ */
+function aproveitarDocumentosVendaAnterior(int $vendaId, int $origemId): array {
+    $anterior = buscarVendaAnteriorComDocumentos($vendaId);
+    if (!$anterior || (int)$anterior['id'] !== $origemId) {
+        return ['ok' => false, 'erro' => 'Não achei outra venda desse mesmo cliente (CPF/telefone) com documentos.'];
+    }
+    $db = getDB();
+    garantirLinhasDocumentosVenda($vendaId);
+    $origemDocs = listarDocumentosVenda($origemId);
+    $destDocs = listarDocumentosVenda($vendaId);
+    $copiados = [];
+    $pulados = [];
+    $up = $db->prepare("
+        UPDATE venda_documentos SET arquivo_url = ?, drive_file_id = ?, enviado_pelo_cliente = ?,
+            dados_confirmados = ?, updated_at = datetime('now','localtime')
+        WHERE venda_id = ? AND tipo = ?
+    ");
+    foreach (TIPOS_DOCUMENTOS_COMPRADOR as $tipo => $rotulo) {
+        $o = $origemDocs[$tipo] ?? null;
+        if (!$o || ($o['arquivo_url'] === '' && $o['drive_file_id'] === '')) continue;
+        $d = $destDocs[$tipo] ?? null;
+        if ($d && ($d['arquivo_url'] !== '' || $d['drive_file_id'] !== '')) { $pulados[] = $rotulo; continue; }
+        $up->execute([$o['arquivo_url'], $o['drive_file_id'], (int)$o['enviado_pelo_cliente'],
+            (int)$o['dados_confirmados'], $vendaId, $tipo]);
+        $copiados[] = $rotulo;
+    }
+
+    // Dados pessoais vazios na venda nova ← venda anterior.
+    $cols = ['comprador_nome', 'comprador_cpf', 'comprador_rg', 'comprador_cnh', 'comprador_endereco',
+             'comprador_email', 'comprador_nacionalidade', 'comprador_estado_civil', 'comprador_profissao'];
+    $sel = implode(', ', $cols);
+    $st = $db->prepare("SELECT {$sel} FROM vendas WHERE id = ?");
+    $st->execute([$origemId]); $src = $st->fetch(PDO::FETCH_ASSOC) ?: [];
+    $st->execute([$vendaId]);  $dst = $st->fetch(PDO::FETCH_ASSOC) ?: [];
+    $dadosPreenchidos = [];
+    foreach ($cols as $c) {
+        $vDst = trim((string)($dst[$c] ?? ''));
+        $vSrc = trim((string)($src[$c] ?? ''));
+        // Nacionalidade nasce com o padrão "brasileiro(a)" — conta como vazio.
+        $vazio = $vDst === '' || ($c === 'comprador_nacionalidade' && $vDst === 'brasileiro(a)')
+            // Nome de 1 palavra (apelido do WhatsApp) vira o nome completo — mesma regra de preencherCompradorPelosDocumentos().
+            || ($c === 'comprador_nome' && count(preg_split('/\s+/', $vDst, -1, PREG_SPLIT_NO_EMPTY)) < 2);
+        if ($vazio && $vSrc !== '' && $vSrc !== $vDst) {
+            $db->prepare("UPDATE vendas SET {$c} = ? WHERE id = ?")->execute([$vSrc, $vendaId]);
+            $dadosPreenchidos[] = str_replace('comprador_', '', $c);
+        }
+    }
+
+    // Os 2 documentos confirmados → mesma marca que o wizard grava no fim.
+    $tipos = array_keys(TIPOS_DOCUMENTOS_COMPRADOR);
+    $ph = implode(',', array_fill(0, count($tipos), '?'));
+    $pend = $db->prepare("SELECT COUNT(*) FROM venda_documentos WHERE venda_id = ? AND tipo IN ({$ph})
+        AND (dados_confirmados = 0 OR (arquivo_url = '' AND drive_file_id = ''))");
+    $pend->execute(array_merge([$vendaId], $tipos));
+    if ($copiados && (int)$pend->fetchColumn() === 0) {
+        $db->prepare("UPDATE vendas SET documentos_confirmados_em = COALESCE(documentos_confirmados_em, datetime('now','localtime')) WHERE id = ?")
+           ->execute([$vendaId]);
+    }
+
+    return ['ok' => true, 'copiados' => $copiados, 'pulados' => $pulados, 'dados' => $dadosPreenchidos];
+}
