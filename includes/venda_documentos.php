@@ -461,3 +461,16 @@ function aproveitarDocumentosVendaAnterior(int $vendaId, int $origemId): array {
 
     return ['ok' => true, 'copiados' => $copiados, 'pulados' => $pulados, 'dados' => $dadosPreenchidos];
 }
+
+/**
+ * 08/12/2026, "campo de destaque da cnh... obrigatório cnh venda" — na venda
+ * (promissória/posse) o comprador vai dirigir: nº da CNH é obrigatório (tela do
+ * vendedor, link do cliente e geração do contrato). Locação fica como estava.
+ */
+function vendaExigeCnh(array $v): bool {
+    return ($v['tipo_contrato'] ?? 'venda') !== 'locacao';
+}
+function cnhNumeroPreenchido(?string $cnh): bool {
+    return strlen(preg_replace('/\D/', '', (string)$cnh)) >= 9;
+}
+

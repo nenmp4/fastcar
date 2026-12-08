@@ -127,6 +127,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                 }
             }
+        } elseif ($acao === 'confirmar_etapa' && $tipoForm === 'cnh' && vendaExigeCnh($v) && !cnhNumeroPreenchido((string)($_POST['cnh'] ?? ''))) {
+            $erro = 'O número da CNH é obrigatório pra compra do veículo — está na frente da CNH, campo "Nº registro" (11 números).';
         } elseif ($acao === 'confirmar_etapa' && in_array($tipoForm, ORDEM_ETAPAS_VENDA, true)) {
             if ($tipoForm === 'cnh') {
                 atualizarDadosPessoaisComprador(
@@ -331,8 +333,16 @@ button { width: 100%; margin-top: 20px; padding: 13px; border: none; border-radi
                     <input type="email" name="email" value="<?= e($v['comprador_email'] ?? '') ?>" placeholder="voce@email.com (se tiver)">
                     <label>RG</label>
                     <input type="text" name="rg" value="<?= e($v['comprador_rg'] ?? '') ?>">
+                    <?php if (vendaExigeCnh($v)): ?>
+                    <div style="margin:12px 0;padding:10px 12px;border:2px solid #f59e0b;border-radius:10px;background:#fff7ed">
+                        <label style="margin-top:0"><strong>🪪 Nº da CNH — obrigatório</strong></label>
+                        <input type="text" name="cnh" inputmode="numeric" value="<?= e($v['comprador_cnh'] ?? '') ?>" placeholder="Nº registro (11 números)" required>
+                        <small style="display:block;color:#9a3412;margin-top:4px">Está na frente da CNH, campo "Nº registro". Sem CNH não dá pra fechar a compra.</small>
+                    </div>
+                    <?php else: ?>
                     <label>Nº da CNH (se tiver)</label>
                     <input type="text" name="cnh" value="<?= e($v['comprador_cnh'] ?? '') ?>">
+                    <?php endif; ?>
                     <label>Nacionalidade</label>
                     <input type="text" name="nacionalidade" value="<?= e($v['comprador_nacionalidade'] ?: 'Brasileiro(a)') ?>">
                     <label>Estado civil</label>

@@ -881,6 +881,8 @@ function verificarCamposObrigatoriosContratoVenda(array $campos): array {
     foreach ($obrigatorios as $campo => $label) {
         if (empty($campos[$campo]) && $campos[$campo] !== 0.0) $faltando[] = $label;
     }
+    // 08/12/2026 — nº da CNH obrigatório na venda (vendaExigeCnh()).
+    if (strlen(preg_replace('/\D/', '', (string)($campos['comprador_cnh'] ?? ''))) < 9) $faltando[] = 'Nº da CNH do comprador (card "👤 Dados do comprador")';
     if (($campos['_modelo_contrato'] ?? '') === 'posse') {
         $faltando = array_merge($faltando, posseCamposFaltando($campos));
     }

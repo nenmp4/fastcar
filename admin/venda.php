@@ -1308,8 +1308,16 @@ $percentualFipe = ($v['valor_fipe_referencia'] && $v['preco_venda'])
                 <input type="text" name="comprador_cpf" value="<?= e($v['comprador_cpf'] ?? '') ?>" placeholder="000.000.000-00">
                 <label>RG</label>
                 <input type="text" name="comprador_rg" value="<?= e($v['comprador_rg'] ?? '') ?>">
+                <?php if (vendaExigeCnh($v)): $cnhOk = cnhNumeroPreenchido($v['comprador_cnh'] ?? ''); ?>
+                <div style="margin:10px 0;padding:10px 12px;border:2px solid <?= $cnhOk ? 'var(--verde)' : 'var(--laranja)' ?>;border-radius:var(--raio);background:<?= $cnhOk ? 'var(--verde-bg)' : 'var(--laranja-bg)' ?>">
+                    <label style="margin-top:0"><strong>🪪 Nº da CNH — obrigatório</strong> <?= $cnhOk ? '✅' : '⚠️ falta preencher' ?></label>
+                    <input type="text" name="comprador_cnh" inputmode="numeric" value="<?= e($v['comprador_cnh'] ?? '') ?>" placeholder="Nº registro (11 números)">
+                    <small style="display:block;margin-top:4px">Sem o número da CNH o contrato de venda não é gerado.</small>
+                </div>
+                <?php else: ?>
                 <label>Nº da CNH (se tiver)</label>
                 <input type="text" name="comprador_cnh" value="<?= e($v['comprador_cnh'] ?? '') ?>">
+                <?php endif; ?>
                 <label>Nacionalidade</label>
                 <input type="text" name="comprador_nacionalidade" value="<?= e($v['comprador_nacionalidade'] ?: 'brasileiro(a)') ?>">
             </div>
