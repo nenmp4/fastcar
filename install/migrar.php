@@ -2720,3 +2720,36 @@ try {
 } catch (Throwable $e) {
     echo "❌ reativar parcelas canceladas no vínculo Asaas: {$e->getMessage()}\n";
 }
+
+// 09/12/2026, "pasta dela está fechada" (Jéssica fora do ranking de
+// fechamentos, comissão no nome de quem clicou em fechar): o fechamento é
+// do dono do lead. Corrige pastas já fechadas por outra pessoa — só quando
+// o responsável é consultor. Comissão ainda NÃO paga muda pro colaborador
+// do responsável (se ele tiver um ativo); paga nunca é tocada.
+try {
+    $ops = $db->query("
+        SELECT o.id, o.responsavel_id, o.fechado_por, u.nome AS resp_nome, uf.nome AS fech_nome
+        FROM oportunidades o
+        JOIN usuarios u ON u.id = o.responsavel_id AND u.perfil = 'consultor'
+        LEFT JOIN usuarios uf ON uf.id = o.fechado_por
+        WHERE o.etapa = 'fechado' AND o.fechado_por IS NOT NULL AND o.fechado_por != o.responsavel_id
+    ")->fetchAll(PDO::FETCH_ASSOC);
+    foreach ($ops as $o) {
+        $db->prepare("UPDATE oportunidades SET fechado_por = ? WHERE id = ?")->execute([$o['responsavel_id'], $o['id']]);
+        $col = $db->prepare("SELECT id FROM fin_colaboradores WHERE usuario_id = ? AND status = 'ativo' ORDER BY id LIMIT 1");
+        $col->execute([$o['responsavel_id']]);
+        $colId = $col->fetchColumn();
+        $movida = 0;
+        if ($colId) {
+            $up = $db->prepare("UPDATE fin_lancamentos SET funcionario_id = ? WHERE oportunidade_id = ? AND origem = 'comissao_compra'
+                AND status IN ('pendente','atrasado') AND COALESCE(funcionario_id, 0) != ?");
+            $up->execute([$colId, $o['id'], $colId]);
+            $movida = $up->rowCount();
+        }
+        $db->prepare("INSERT INTO oportunidade_historico (oportunidade_id, etapa_anterior, etapa_nova, responsavel_id, observacao) VALUES (?, 'fechado', 'fechado', NULL, ?)")
+           ->execute([$o['id'], "Fechamento creditado ao dono do lead ({$o['resp_nome']}) — antes estava com " . ($o['fech_nome'] ?: 'outro usuário') . ($movida ? '; comissão não paga passou pro nome dele(a).' : '.')]);
+        echo "✅ oportunidade #{$o['id']}: fechamento → {$o['resp_nome']}" . ($movida ? ' (comissão movida)' : '') . "\n";
+    }
+} catch (Throwable $e) {
+    echo "❌ creditar fechamento ao dono do lead: {$e->getMessage()}\n";
+}

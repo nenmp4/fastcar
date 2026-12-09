@@ -75,7 +75,7 @@ function salvarValorPagoCompraFechada(int $opId, float $valor): void {
     $db->prepare("UPDATE fin_lancamentos SET valor = ? WHERE oportunidade_id = ? AND origem = 'fechamento_compra' AND status != 'cancelado'")
        ->execute([$valor, $opId]);
     finRegistrarDespesaCompraFechada($opId, $valor, (int)$_SESSION['admin_id'], $o['data_compra'] ?: null);
-    finRegistrarComissaoCompraFechada($opId, $valor, (int)($o['fechado_por'] ?: $o['responsavel_id'] ?: 0) ?: null, $o['data_compra'] ?: null);
+    finRegistrarComissaoCompraFechada($opId, $valor, (int)($o['responsavel_id'] ?: $o['fechado_por'] ?: 0) ?: null, $o['data_compra'] ?: null);
 }
 function documentoCompraJaEnviado(int $opId, string $tipo): bool {
     $st = getDB()->prepare("SELECT 1 FROM oportunidade_documentos WHERE oportunidade_id = ? AND tipo = ?

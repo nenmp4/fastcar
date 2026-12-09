@@ -644,7 +644,7 @@ $colabAtivoFech = [];
 if ($etapaBuscandoFechadas && $oportunidades) {
     if ($perfil === 'super_admin' && ($_POST['acao'] ?? '') === 'gerar_comissao_compra' && validateCSRF($_POST['csrf_token'] ?? '')) {
         $idC = (int)($_POST['oportunidade_id'] ?? 0);
-        $stC = $db->prepare("SELECT valor_final, fechado_por, data_compra FROM oportunidades WHERE id = ? AND etapa = 'fechado'");
+        $stC = $db->prepare("SELECT valor_final, COALESCE(responsavel_id, fechado_por) AS fechado_por, data_compra FROM oportunidades WHERE id = ? AND etapa = 'fechado'");
         $stC->execute([$idC]);
         if ($oc = $stC->fetch()) {
             finRegistrarComissaoCompraFechada($idC, (float)$oc['valor_final'], $oc['fechado_por'] ? (int)$oc['fechado_por'] : null, $oc['data_compra'] ?: null);
@@ -1534,7 +1534,7 @@ if ($podeSelecionarEmMassa):
                     <?php endif; ?>
                 <?php elseif ($fipeOp <= 0): ?>
                     <span class="badge badge-aviso">não lançada</span><br><small>falta FIPE de referência</small>
-                <?php elseif (empty($op['fechado_por']) || empty($colabAtivoFech[(int)$op['fechado_por']])): ?>
+                <?php elseif (!($credOp = (int)($op['responsavel_id'] ?: $op['fechado_por'] ?: 0)) || empty($colabAtivoFech[$credOp])): ?>
                     <span class="badge badge-aviso">não lançada</span><br><small>consultor sem colaborador ativo no Financeiro</small>
                 <?php else: ?>
                     <span class="badge badge-aviso">não lançada</span><br><small>1% = <?= moeda($fipeOp * 0.01) ?></small>

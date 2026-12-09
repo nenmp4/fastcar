@@ -444,8 +444,8 @@ function filtroGestaoForm(string $acao, array $manter, string $temp, string $per
  * Fechamentos de compra do mês por consultor (09/11/2026, "card onde mostra
  * cada consultor fechou esse mês, só pra super admin"). Mesmo critério do
  * card "Fechadas este mês" (dashboardSuperAdmin): etapa 'fechado', data_compra
- * no mês, sem cadastro duplicado mesclado. Dono = quem fechou (fechado_por),
- * caindo pro responsável quando vazio. Só usuários com perfil consultor
+ * no mês, sem cadastro duplicado mesclado. Dono = responsável (dono do lead, 09/12/2026; antes quem clicou em fechar),
+ * caindo pra quem fechou quando sem responsável. Só usuários com perfil consultor
  * ("só usuários consultores", 09/11/2026).
  */
 function dashboardFechadasPorConsultorMes(?string $mes = null): array {
@@ -460,7 +460,7 @@ function dashboardFechadasPorConsultorMes(?string $mes = null): array {
                COALESCE(SUM((SELECT COUNT(*) FROM fin_lancamentos l WHERE l.oportunidade_id = o.id AND l.origem = 'comissao_compra' AND l.status IN ('pendente','atrasado'))), 0) AS comissao_pendente_qtd,
                SUM(CASE WHEN NOT EXISTS (SELECT 1 FROM fin_lancamentos l WHERE l.oportunidade_id = o.id AND l.origem = 'comissao_compra' AND l.status != 'cancelado') THEN 1 ELSE 0 END) AS sem_comissao
         FROM oportunidades o
-        JOIN usuarios u ON u.id = COALESCE(o.fechado_por, o.responsavel_id) AND u.perfil = 'consultor'
+        JOIN usuarios u ON u.id = COALESCE(o.responsavel_id, o.fechado_por) AND u.perfil = 'consultor'
         WHERE o.etapa = 'fechado' AND COALESCE(o.sem_compra, 0) = 0
           AND COALESCE(o.oculto_estoque_motivo, '') NOT LIKE 'Cadastro duplicado%'
           AND o.data_compra BETWEEN ? AND ?
@@ -476,7 +476,7 @@ function dashboardFechadasPorConsultorMes(?string $mes = null): array {
  * "produtividade também já arrumar") — complementa o volume de mensagens de
  * admin/produtividade.php. Leads = oportunidades criadas no período com o
  * consultor responsável; fechadas = data_compra no período, por quem fechou
- * (fechado_por, caindo pro responsável); perdidas = encerradas (perdido/
+ * (responsável = dono do lead, caindo pra fechado_por); perdidas = encerradas (perdido/
  * sem_perfil) atualizadas no período. Período "hoje" = desde 00:00.
  */
 function produtividadeFunilPorConsultor(int $dias): array {
@@ -490,9 +490,9 @@ function produtividadeFunilPorConsultor(int $dias): array {
     $st = $db->prepare("SELECT responsavel_id AS u, COUNT(*) AS n FROM oportunidades WHERE responsavel_id IS NOT NULL AND date(created_at) >= ? GROUP BY responsavel_id");
     $st->execute([$desde]);
     foreach ($st->fetchAll() as $r) $add((int)$r['u'], 'leads', (int)$r['n']);
-    $st = $db->prepare("SELECT COALESCE(fechado_por, responsavel_id) AS u, COUNT(*) AS n, COALESCE(SUM(valor_final),0) AS v
+    $st = $db->prepare("SELECT COALESCE(responsavel_id, fechado_por) AS u, COUNT(*) AS n, COALESCE(SUM(valor_final),0) AS v
         FROM oportunidades WHERE etapa = 'fechado' AND COALESCE(sem_compra, 0) = 0 AND COALESCE(oculto_estoque_motivo, '') NOT LIKE 'Cadastro duplicado%'
-          AND data_compra >= ? AND COALESCE(fechado_por, responsavel_id) IS NOT NULL GROUP BY u");
+          AND data_compra >= ? AND COALESCE(responsavel_id, fechado_por) IS NOT NULL GROUP BY u");
     $st->execute([$desde]);
     foreach ($st->fetchAll() as $r) { $add((int)$r['u'], 'fechadas', (int)$r['n']); $add((int)$r['u'], 'valor', (float)$r['v']); }
     $st = $db->prepare("SELECT responsavel_id AS u, COUNT(*) AS n FROM oportunidades WHERE etapa IN ('perdido','sem_perfil') AND responsavel_id IS NOT NULL AND date(updated_at) >= ? GROUP BY responsavel_id");

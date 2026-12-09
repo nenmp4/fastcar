@@ -1002,13 +1002,18 @@ function mudarEtapa(int $oportunidadeId, string $etapaNova, ?int $responsavelId 
     }
 
     $db = getDB();
-    $stmt = $db->prepare("SELECT etapa, valor_ofertado, valor_fipe_referencia FROM oportunidades WHERE id = ?");
+    $stmt = $db->prepare("SELECT etapa, valor_ofertado, valor_fipe_referencia, responsavel_id FROM oportunidades WHERE id = ?");
     $stmt->execute([$oportunidadeId]);
     $op = $stmt->fetch();
     if (!$op) {
         throw new RuntimeException("Oportunidade #{$oportunidadeId} não existe.");
     }
     $atual = $op['etapa'];
+    // 09/12/2026, "pasta dela está fechada" (Jéssica fora do ranking): o
+    // fechamento e a comissão são SEMPRE do dono do lead (responsável), não
+    // de quem clicou em fechar — super admin/supervisor fecham pasta de
+    // consultor. Sem responsável, cai em quem executou.
+    $creditadoId = $op['responsavel_id'] ? (int)$op['responsavel_id'] : $responsavelId;
 
     // "Compra concluída exige checklist" (regra #7) — trava aqui, não só
     // na tela, pra nenhuma rota conseguir pular o checklist.
@@ -1048,7 +1053,7 @@ function mudarEtapa(int $oportunidadeId, string $etapaNova, ?int $responsavelId 
                 SET etapa = ?, valor_final = ?, data_compra = date('now','localtime'),
                     fechado_por = COALESCE(?, responsavel_id), updated_at = datetime('now','localtime')
                 WHERE id = ?
-            ")->execute([$etapaNova, $op['valor_ofertado'], $responsavelId, $oportunidadeId]);
+            ")->execute([$etapaNova, $op['valor_ofertado'], $creditadoId, $oportunidadeId]);
             // fechado_por: fechamento automático (assinatura na ZapSign, sem
             // usuário) cai pro responsável — nunca mais fica vazio (27/10/2026).
         } else {
@@ -1079,7 +1084,7 @@ function mudarEtapa(int $oportunidadeId, string $etapaNova, ?int $responsavelId 
         // 08/10/2026, corrigida pra sempre 1% do valor FIPE de referência
         // (nunca mais faixa de 1,5%/1% nem base em valor pago) — ver
         // finRegistrarComissaoCompraFechada().
-        finRegistrarComissaoCompraFechada($oportunidadeId, (float)$op['valor_ofertado'], $responsavelId);
+        finRegistrarComissaoCompraFechada($oportunidadeId, (float)$op['valor_ofertado'], $creditadoId);
     }
 
     return true;
