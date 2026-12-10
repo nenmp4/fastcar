@@ -753,7 +753,7 @@ body.ouv-page .breadcrumb { display: none; }
                         <?= renderizarMidiaWhatsapp($m) ?>
                         <small>
                             <?= date('d/m H:i', strtotime($m['created_at'])) ?>
-                            <?= $m['usuario_nome'] ? ' · 👤 ' . e($m['usuario_nome']) : (!empty($m['enviado_por_ia']) ? ' · 🤖 IA' : '') ?>
+                            <?php if ($m['usuario_nome']): ?><span title="Enviado por <?= e($m['usuario_nome']) ?>"> · 👤 <?= e($aba === 'cobranca' ? $m['usuario_nome'] : OUVIDORIA_NOME_ATENDENTE) ?></span><?php elseif (!empty($m['enviado_por_ia'])): ?> · 🤖 <?= e($aba === 'cobranca' ? 'IA' : OUVIDORIA_NOME_ATENDENTE . ' (IA)') ?><?php endif; ?>
                             <?= inboxTicksHtml($m) ?>
                             <button type="button" class="ouv-msg-excluir" data-id="<?= (int)$m['id'] ?>" data-todos="<?= inboxPodeApagarMensagem($m) ? '1' : '0' ?>"
                                     title="<?= inboxPodeApagarMensagem($m) ? 'Apagar pra todos' : 'Excluir do sistema' ?>" aria-label="Excluir mensagem">🗑️</button>
@@ -789,6 +789,8 @@ body.ouv-page .breadcrumb { display: none; }
     var primeiroId = <?= (int)$primeiroId ?>;
     var semMaisAntigas = false;
     var meuNome = <?= json_encode($_SESSION['admin_nome'] ?? '') ?>;
+    // Ouvidoria assina sempre como a atendente padrão; a aba Cobrança mostra quem enviou.
+    var nomeAtendente = <?= json_encode($aba === 'cobranca' ? '' : OUVIDORIA_NOME_ATENDENTE) ?>;
     var thread = document.getElementById('wpp-thread');
     var form = document.getElementById('wpp-form');
     var btnAnteriores = document.getElementById('wpp-carregar-anteriores');
@@ -931,8 +933,8 @@ body.ouv-page .breadcrumb { display: none; }
         div.className = 'msg ' + (m.direcao === 'in' ? 'msg-in' : 'msg-out') + (m.apagada_em ? ' msg-apagada' : '');
         div.dataset.id = m.id;
         var rodape = new Date(m.created_at.replace(' ', 'T')).toLocaleString('pt-BR', {day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
-        if (m.usuario_nome) rodape += ' · 👤 ' + m.usuario_nome;
-        else if (parseInt(m.enviado_por_ia, 10)) rodape += ' · 🤖 IA';
+        if (m.usuario_nome) rodape += ' · 👤 ' + (nomeAtendente || m.usuario_nome);
+        else if (parseInt(m.enviado_por_ia, 10)) rodape += ' · 🤖 ' + (nomeAtendente ? nomeAtendente + ' (IA)' : 'IA');
         var todos = m.pode_apagar ? '1' : '0';
         div.innerHTML = (m.apagada_em ? '<div>🚫 Você apagou esta mensagem</div>' : '')
             + escapeHtml(m.mensagem).replace(/\n/g, '<br>') + (m.midia_html || '') + '<small>' + escapeHtml(rodape) + tickHtml(m)
@@ -1182,7 +1184,7 @@ body.ouv-page .breadcrumb { display: none; }
                             div.className = 'msg msg-out';
                             if (data.id) div.dataset.id = data.id;
                             var agora = new Date().toLocaleString('pt-BR', {day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
-                            var rodapeAgora = agora + (meuNome ? ' · 👤 ' + meuNome : '');
+                            var rodapeAgora = agora + ((nomeAtendente || meuNome) ? ' · 👤 ' + (nomeAtendente || meuNome) : '');
                             div.innerHTML = escapeHtml(texto).replace(/\n/g, '<br>') + '<small>' + escapeHtml(rodapeAgora) + '</small>';
                             thread.appendChild(div);
                             thread.scrollTop = thread.scrollHeight;
