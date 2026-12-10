@@ -876,6 +876,20 @@ button.av-btn-status.ativo-nao_verificado { background: var(--fundo); color: var
 /* 28/11/2026, cláusula opcional de responsabilidade no termo de venda */
 .av-clausula-resp { display: flex; gap: 12px; align-items: flex-start; margin: 14px 0 4px; padding: 12px 14px; border: 2px solid var(--azul); background: var(--azul-claro); border-radius: var(--raio); cursor: pointer; }
 .av-clausula-resp input { width: 22px; height: 22px; margin: 2px 0 0; flex-shrink: 0; accent-color: var(--azul); }
+/* 10/12/2026, manutenção obrigatória no termo de venda (sai em vermelho). */
+.av-mnt { margin: 10px 0 4px; border: 2px solid var(--borda); border-radius: var(--raio); padding: 12px 14px; }
+.av-mnt.on { border-color: var(--vermelho); background: var(--vermelho-bg); }
+.av-mnt-tit { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }
+.av-mnt-tit input { width: 22px; height: 22px; margin: 2px 0 0; flex-shrink: 0; accent-color: var(--vermelho); }
+.av-mnt.on .av-mnt-tit strong { color: var(--vermelho); }
+.av-mnt-corpo { display: none; margin: 10px 0 0 34px; }
+.av-mnt.on .av-mnt-corpo { display: block; }
+.av-mnt-itens { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 4px 12px; }
+.av-mnt-itens label { display: flex; gap: 8px; align-items: center; min-height: 40px; font-size: 14px; }
+.av-mnt-itens input { width: 20px; height: 20px; accent-color: var(--vermelho); flex-shrink: 0; }
+.av-mnt-campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px 12px; margin-top: 8px; }
+.av-mnt-campos label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--texto-suave, #5b6170); }
+.caixa-garantia { border: 2px solid var(--vermelho); background: var(--vermelho-bg); border-radius: var(--raio); padding: 12px 14px; margin: 12px 0; color: var(--vermelho); }
 .av-tipo-banner {
     border-radius: var(--raio-sm);
     padding: 14px 16px;

@@ -757,6 +757,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                            'Responsável alterado no card "Próxima ação" por ' . (string)$_SESSION['admin_nome'] . ': de ' . $nomeResp($respAtual) . ' pra ' . $nomeResp($respNovo) . '.']);
                 }
                 $sucesso = 'Próxima ação atualizada.';
+            } elseif ($acao === 'garantia_decidir') {
+                // 10/12/2026 — comprovante da manutenção obrigatória (mandado na
+                // Ouvidoria): a equipe valida ou recusa a garantia de motor/câmbio.
+                $avGarId = (int)($_POST['avaliacao_id'] ?? 0);
+                $avGarChk = buscarAvaliacao($avGarId);
+                $validarGar = ($_POST['decisao'] ?? '') === 'validar';
+                if (!$avGarChk || (int)$avGarChk['venda_id'] !== (int)$id) {
+                    $erro = 'Vistoria não encontrada nessa venda.';
+                } else {
+                    $rGar = veiculoGarantiaDecidir($avGarId, $validarGar, (int)$_SESSION['admin_id'], (string)($_POST['obs'] ?? ''));
+                    if ($rGar['ok']) {
+                        auditoriaRegistrar($validarGar ? 'garantia_validada' : 'garantia_recusada', (int)$_SESSION['admin_id'], (string)$_SESSION['admin_nome'], 'venda', (int)$id,
+                            'Vistoria #' . $avGarId . ($validarGar ? ' — garantia de motor/câmbio validada.' : ' — comprovante recusado: ' . trim((string)($_POST['obs'] ?? ''))));
+                        $sucesso = $validarGar ? '✅ Garantia de motor e câmbio validada.' : '❌ Comprovante recusado — o cliente pode mandar outro pela Ouvidoria.';
+                    } else {
+                        $erro = $rGar['erro'];
+                    }
+                }
             } elseif ($acao === 'marcar_compareceu') {
                 // 22/10/2026, "vim até local e cliente confirmar" —
                 // confirmado via AskUserQuestion: botão manual do
@@ -2475,6 +2493,48 @@ if ($v['oportunidade_id']) {
         <?php endforeach; ?>
         </tbody>
     </table>
+</div>
+<?php endif; ?>
+
+<?php
+// 10/12/2026 — garantia de motor/câmbio (manutenção obrigatória do termo).
+$avGarantia = veiculoGarantiaDaVenda((int)$id);
+$mntGar = $avGarantia ? veiculoManutencao($avGarantia) : null;
+$sitGar = $avGarantia ? veiculoGarantiaSituacao($avGarantia) : null;
+if ($avGarantia && $mntGar && $sitGar): $prazoGar = veiculoGarantiaPrazoAte($avGarantia, $mntGar); ?>
+<div class="card" id="garantia" data-passo="7" data-aba="🚗 Veículo">
+    <h3>🛡️ Garantia de motor e câmbio</h3>
+    <table class="sem-cards">
+        <tr><td>Manutenção exigida</td><td style="color:var(--vermelho);font-weight:600"><?= e(implode(' · ', veiculoManutencaoRotulos($mntGar))) ?></td></tr>
+        <tr><td>Prazo</td><td><?= $prazoGar ? 'até ' . date('d/m/Y', strtotime($prazoGar)) : '—' ?><?= !empty($mntGar['prazo_km']) ? ' ou ' . number_format((int)$mntGar['prazo_km'], 0, ',', '.') . ' km' : '' ?></td></tr>
+        <?php if (!empty($mntGar['garantia_dias'])): ?><tr><td>Garantia</td><td><?= (int)$mntGar['garantia_dias'] ?> dias a partir da retirada (<?= date('d/m/Y', strtotime((string)$avGarantia['termo_assinado_em'])) ?>)</td></tr><?php endif; ?>
+        <tr><td>Comprovante</td><td>
+            <?php if (!empty($avGarantia['garantia_comprovante_msg_id'])): ?>
+                📷 recebido na Ouvidoria em <?= date('d/m/Y H:i', strtotime((string)$avGarantia['garantia_comprovante_em'])) ?>
+                · <a href="/admin/ver_comprovante_garantia.php?id=<?= (int)$avGarantia['id'] ?>" target="_blank">ver arquivo</a>
+                <?php if (($_SESSION['admin_perfil'] ?? '') === 'super_admin' && !empty($v['comprador_telefone'])): ?> · <a href="/admin/ouvidoria_inbox.php?telefone=<?= e(rawurlencode((string)$v['comprador_telefone'])) ?>">ver conversa</a><?php endif; ?>
+            <?php else: ?>
+                ainda não recebido — o cliente manda pelo WhatsApp da Ouvidoria: <?= e(veiculoNumeroOuvidoria()) ?>
+            <?php endif; ?>
+        </td></tr>
+        <tr><td>Situação</td><td><span class="badge badge-<?= e($sitGar['classe']) ?>"><?= e($sitGar['rotulo']) ?></span>
+            <?php if (($avGarantia['garantia_obs'] ?? '') !== '' && $sitGar['codigo'] === 'recusada'): ?><br><small>Motivo: <?= e($avGarantia['garantia_obs']) ?></small><?php endif; ?></td></tr>
+    </table>
+    <?php if (($_SESSION['admin_perfil'] ?? '') !== 'supervisor' && !empty($avGarantia['garantia_comprovante_msg_id']) && $sitGar['codigo'] !== 'validada'): ?>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;align-items:flex-end">
+            <form method="post" onsubmit="return confirmarAcao(this, 'Validar a garantia de motor e câmbio desse cliente?');">
+                <?= csrfField() ?><input type="hidden" name="acao" value="garantia_decidir"><input type="hidden" name="decisao" value="validar">
+                <input type="hidden" name="avaliacao_id" value="<?= (int)$avGarantia['id'] ?>">
+                <button type="submit" style="min-height:44px;background:var(--verde)">✅ Validar garantia</button>
+            </form>
+            <form method="post" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;flex:1;min-width:240px">
+                <?= csrfField() ?><input type="hidden" name="acao" value="garantia_decidir"><input type="hidden" name="decisao" value="recusar">
+                <input type="hidden" name="avaliacao_id" value="<?= (int)$avGarantia['id'] ?>">
+                <input type="text" name="obs" required maxlength="300" placeholder="Motivo da recusa (ex: nota sem troca do câmbio)" style="flex:1;min-width:180px;margin:0">
+                <button type="submit" class="perigo" style="min-height:44px">❌ Recusar</button>
+            </form>
+        </div>
+    <?php endif; ?>
 </div>
 <?php endif; ?>
 

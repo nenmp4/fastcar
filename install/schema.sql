@@ -1102,6 +1102,13 @@ CREATE TABLE IF NOT EXISTS veiculo_avaliacoes (
     -- 28/11/2026, cláusula opcional no termo da venda: comprador assume toda a
     -- responsabilidade pelo veículo após a retirada (1 = inclui, padrão).
     termo_clausula_responsabilidade INTEGER DEFAULT 1,
+    termo_manutencao_json TEXT DEFAULT '',
+    garantia_status TEXT DEFAULT '',
+    garantia_comprovante_msg_id INTEGER,
+    garantia_comprovante_em DATETIME,
+    garantia_validada_em DATETIME,
+    garantia_validada_por INTEGER,
+    garantia_obs TEXT DEFAULT '',
     drive_file_id TEXT DEFAULT '',
     arquivo_url TEXT DEFAULT '',
     created_by INTEGER REFERENCES usuarios(id),

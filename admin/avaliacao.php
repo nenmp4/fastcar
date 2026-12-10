@@ -135,6 +135,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$_POST && (int)($_SERVER['CONTENT_
             if ($resultado['ok']) { $sucesso = 'Foto aprovada — já disponível no catálogo de vendas.'; } else { $erro = $resultado['erro']; }
         } elseif ($acao === 'confirmar_assinatura_presencial' && $podeEditarChecklist) {
             definirClausulaResponsabilidadeTermo($id, ($_POST['clausula_responsabilidade'] ?? '1') === '1');
+            definirManutencaoTermo($id, (array)(json_decode((string)($_POST['manutencao_json'] ?? ''), true) ?: ['incluir' => 0]));
             $resultado = confirmarTermoCientePresencial($id, (string)($_POST['assinatura_dados'] ?? ''), $meuId);
             if ($resultado['ok']) {
                 $sucesso = '✍️ Assinatura registrada — retirada confirmada.';
@@ -143,6 +144,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$_POST && (int)($_SERVER['CONTENT_
             }
         } elseif ($acao === 'gerar_termo' && $podeEditarChecklist) {
             definirClausulaResponsabilidadeTermo($id, ($_POST['clausula_responsabilidade'] ?? '1') === '1');
+            definirManutencaoTermo($id, (array)(json_decode((string)($_POST['manutencao_json'] ?? ''), true) ?: ['incluir' => 0]));
             $resultado = gerarEEnviarTermoAvaliacao($id);
             if ($resultado['ok']) {
                 $sucesso = $resultado['aviso'] ?: 'Termo gerado e link mandado por e-mail pro comprador.';
@@ -527,6 +529,13 @@ function avTermoStatusLabel(string $status): string {
 
     <?php if ($av['termo_status'] === 'confirmado'): ?>
         <p><small><?= (int)($av['termo_clausula_responsabilidade'] ?? 1) === 1 ? '📌 Com a cláusula de responsabilidade do comprador.' : 'Sem a cláusula de responsabilidade do comprador.' ?></small></p>
+        <?php $mntConf = veiculoManutencao($av); $garSit = veiculoGarantiaSituacao($av); ?>
+        <?php if ($mntConf): ?>
+            <p><small style="color:var(--vermelho)"><strong>🔴 Manutenção obrigatória:</strong> <?= e(implode(' · ', veiculoManutencaoRotulos($mntConf))) ?> — <?= e(veiculoManutencaoPrazoTexto($mntConf)) ?>.</small>
+            <?php if ($garSit): ?><br><span class="badge badge-<?= e($garSit['classe']) ?>"><?= e($garSit['rotulo']) ?></span><?php endif; ?></p>
+        <?php else: ?>
+            <p><small>Sem manutenção obrigatória no termo.</small></p>
+        <?php endif; ?>
     <?php endif; ?>
 
     <?php if ($podeEditarChecklist && $av['termo_status'] !== 'confirmado'): ?>
@@ -535,6 +544,27 @@ function avTermoStatusLabel(string $status): string {
             <span><strong>Incluir cláusula de responsabilidade do comprador</strong><br>
             <small>O comprador declara que retira o veículo nas condições do checklist e que, a partir da retirada, assume toda a responsabilidade por ele. A FASTCAR não arca com manutenção e outros custos.</small></span>
         </label>
+        <?php $mntForm = veiculoManutencaoParaForm($av); ?>
+        <div class="av-mnt<?= !empty($mntForm['incluir']) ? ' on' : '' ?>" id="av-mnt">
+            <label class="av-mnt-tit" for="mnt-incluir">
+                <input type="checkbox" id="mnt-incluir" <?= !empty($mntForm['incluir']) ? 'checked' : '' ?>>
+                <span><strong>🔴 Incluir manutenção obrigatória</strong><br>
+                <small>Sai em vermelho no termo. A garantia de motor e câmbio só vale se o comprador mandar o comprovante pela Ouvidoria: <?= e(veiculoNumeroOuvidoria()) ?>.</small></span>
+            </label>
+            <div class="av-mnt-corpo">
+                <div class="av-mnt-itens">
+                    <?php foreach (VEICULO_MANUTENCAO_ITENS as $k => $rot): ?>
+                        <label><input type="checkbox" class="mnt-item" value="<?= e($k) ?>" <?= in_array($k, $mntForm['itens'] ?? [], true) ? 'checked' : '' ?>> <?= e($rot) ?></label>
+                    <?php endforeach; ?>
+                </div>
+                <div class="av-mnt-campos">
+                    <label>Outro item (opcional)<input type="text" id="mnt-outro" maxlength="80" value="<?= e($mntForm['outro'] ?? '') ?>" placeholder="Ex: correia dentada"></label>
+                    <label>Prazo (dias)<input type="number" inputmode="numeric" min="0" id="mnt-prazo-dias" value="<?= (int)($mntForm['prazo_dias'] ?? 0) ?>"></label>
+                    <label>ou até rodar (km)<input type="number" inputmode="numeric" min="0" id="mnt-prazo-km" value="<?= (int)($mntForm['prazo_km'] ?? 0) ?>"></label>
+                    <label>Garantia de motor/câmbio (dias)<input type="number" inputmode="numeric" min="0" id="mnt-garantia" value="<?= (int)($mntForm['garantia_dias'] ?? 0) ?>"></label>
+                </div>
+            </div>
+        </div>
         <div class="av-assinatura-presencial" style="margin-top:14px;padding-top:14px;border-top:1px solid #e2e4ea">
             <h4 style="margin:0 0 6px">✍️ Assinar na tela agora (presencial)</h4>
             <p><small>Mostre esta tela pro comprador e peça pra assinar com o dedo — mais rápido que esperar o
@@ -552,6 +582,7 @@ function avTermoStatusLabel(string $status): string {
                 <input type="hidden" name="acao" value="confirmar_assinatura_presencial">
                 <input type="hidden" name="assinatura_dados" id="assinatura-dados">
                 <input type="hidden" name="clausula_responsabilidade" class="inp-clausula-resp" value="<?= (int)($av['termo_clausula_responsabilidade'] ?? 1) === 1 ? '1' : '0' ?>">
+                <input type="hidden" name="manutencao_json" class="inp-manutencao" value="">
             </form>
         </div>
 
@@ -561,6 +592,7 @@ function avTermoStatusLabel(string $status): string {
                 <?= csrfField() ?>
                 <input type="hidden" name="acao" value="gerar_termo">
                 <input type="hidden" name="clausula_responsabilidade" class="inp-clausula-resp" value="<?= (int)($av['termo_clausula_responsabilidade'] ?? 1) === 1 ? '1' : '0' ?>">
+                <input type="hidden" name="manutencao_json" class="inp-manutencao" value="">
                 <button type="submit" style="min-height:48px;font-size:15px">
                     <?= $av['termo_status'] ? '📧 Gerar de novo e reenviar o link' : '📧 Gerar e enviar o link por e-mail' ?>
                 </button>
@@ -587,6 +619,29 @@ function avTermoStatusLabel(string $status): string {
     ck.addEventListener('change', function () {
         document.querySelectorAll('.inp-clausula-resp').forEach(function (i) { i.value = ck.checked ? '1' : '0'; });
     });
+})();
+// 10/12/2026, manutenção obrigatória — os campos (sem name) viram 1 JSON
+// copiado pros 2 forms (assinatura presencial e e-mail).
+(function () {
+    var box = document.getElementById('av-mnt');
+    if (!box) return;
+    var ck = document.getElementById('mnt-incluir');
+    function sync() {
+        box.classList.toggle('on', ck.checked);
+        var itens = [];
+        box.querySelectorAll('.mnt-item').forEach(function (i) { if (i.checked) itens.push(i.value); });
+        var dados = {
+            incluir: ck.checked ? 1 : 0, itens: itens,
+            outro: document.getElementById('mnt-outro').value,
+            prazo_dias: document.getElementById('mnt-prazo-dias').value,
+            prazo_km: document.getElementById('mnt-prazo-km').value,
+            garantia_dias: document.getElementById('mnt-garantia').value
+        };
+        document.querySelectorAll('.inp-manutencao').forEach(function (i) { i.value = JSON.stringify(dados); });
+    }
+    box.addEventListener('change', sync);
+    box.addEventListener('input', sync);
+    sync();
 })();
 // Botão "📋 Copiar" do link do Termo Ciente — mesmo padrão já usado em
 // admin/oportunidade.php/admin/venda.php pro link de documentos/contrato.

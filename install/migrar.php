@@ -2198,6 +2198,15 @@ foreach ([
     ['termo_ciente_assinatura_arquivo_url', "ALTER TABLE veiculo_avaliacoes ADD COLUMN termo_ciente_assinatura_arquivo_url TEXT DEFAULT ''"],
     // 28/11/2026, cláusula opcional de responsabilidade do comprador no termo.
     ['termo_clausula_responsabilidade', "ALTER TABLE veiculo_avaliacoes ADD COLUMN termo_clausula_responsabilidade INTEGER DEFAULT 1"],
+    // 10/12/2026, manutenção obrigatória (óleo/filtro/câmbio) + garantia de
+    // motor e câmbio validada pelo comprovante mandado na Ouvidoria.
+    ['termo_manutencao_json', "ALTER TABLE veiculo_avaliacoes ADD COLUMN termo_manutencao_json TEXT DEFAULT ''"],
+    ['garantia_status', "ALTER TABLE veiculo_avaliacoes ADD COLUMN garantia_status TEXT DEFAULT ''"],
+    ['garantia_comprovante_msg_id', "ALTER TABLE veiculo_avaliacoes ADD COLUMN garantia_comprovante_msg_id INTEGER"],
+    ['garantia_comprovante_em', "ALTER TABLE veiculo_avaliacoes ADD COLUMN garantia_comprovante_em DATETIME"],
+    ['garantia_validada_em', "ALTER TABLE veiculo_avaliacoes ADD COLUMN garantia_validada_em DATETIME"],
+    ['garantia_validada_por', "ALTER TABLE veiculo_avaliacoes ADD COLUMN garantia_validada_por INTEGER"],
+    ['garantia_obs', "ALTER TABLE veiculo_avaliacoes ADD COLUMN garantia_obs TEXT DEFAULT ''"],
 ] as [$coluna, $sql]) {
     if (!colunaExiste($db, 'veiculo_avaliacoes', $coluna)) {
         try {

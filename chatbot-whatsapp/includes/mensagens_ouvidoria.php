@@ -39,6 +39,7 @@ const OUVIDORIA_ASSUNTOS = [
     'distrato'  => '✂️ Distrato',
     'quitacao'  => '🏦 Quitação do financiamento',
     'apreensao' => '🚨 Veículo apreendido',
+    'manutencao' => '🛠️ Comprovante de manutenção',
     'defeito'   => '🔧 Problema no veículo',
     'documentos' => '📑 Documentos / transferência',
     'outro'     => '💬 Outro assunto',
@@ -105,6 +106,10 @@ function ouvidoriaClassificarPorPalavra(string $texto): ?string {
     // sobre a quitação. Antes de 'pagamento' ("quitar" ≠ "paguei").
     if (preg_match('/\b(banco (esta |ta |fica |vive )?(me )?(ligando|ligou|liga|cobrando|cobra|mandando)|quitar|quitacao|quitam|quitarao|vao quitar|saldo devedor|financiamento (ainda |esta |ta )?(em aberto|no meu nome|nao (foi )?quitado)|nao quitaram|venceu (o )?prazo|prazo (vencido|venceu|ja passou|estourou)|passou (do|o) prazo|notificacao extrajudicial|busca e apreensao|nome (sujo|negativado)|negativad)/u', $t)) return 'quitacao';
     if (preg_match('/\b(multa|multas|infracao|autuacao|notificacao de transito|notificacao de autuacao|notificacao de penalidade|radar|condutor|indicacao|indicar (o )?(motorista|condutor)|pontos na (cnh|carteira)|pontuacao)/u', $t)) return 'multa';
+    // 10/12/2026: comprovante da manutenção obrigatória do termo de retirada
+    // (valida a garantia de motor/câmbio). Antes de 'defeito' (que pega
+    // "motor/câmbio/oficina/garantia") e de 'pagamento' ("comprovante").
+    if (preg_match('/\b(troca(r|quei|ei)? (de |do |o )?oleo|troquei (o )?oleo|fiz a troca|filtro de oleo|filtro do oleo|oleo do (motor|cambio)|fluido do cambio|revisao feita|fiz (a )?revisao|nota da oficina|manutencao (feita|obrigatoria)|fiz a manutencao|comprovante da manutencao|validar (a )?garantia)/u', $t)) return 'manutencao';
     if (preg_match('/\b(problema(s)? (no|com o|com a|na) (carro|moto|veiculo|motor|cambio|freio|suspensao)|carro com problema|(carro|moto|veiculo) com problema|defeito|quebr(ou|ado|ada)|nao (liga|pega|anda)|parou de funcionar|barulho|vazamento|vazando|superaquec|luz (de injecao|do painel|acesa)|motor|cambio|embreagem|oficina|mecanico|garantia|vicio oculto)/u', $t)) return 'defeito';
     if (preg_match('/\b(transferencia|transferir (o |pro )?(carro|veiculo|nome|documento)|documento do (carro|veiculo)|crlv|dut|crv|recibo|licenciamento|ipva|vistoria do detran|placa|segunda via|2a via)/u', $t)) return 'documentos';
     if (preg_match('/\b(paguei|pago|pagamento|comprovante|pix|boleto|transferi|depositei|quitei|parcela paga|parcela|atrasad[oa]|segunda via do boleto)/u', $t)) return 'pagamento';
@@ -114,12 +119,13 @@ function ouvidoriaClassificarPorPalavra(string $texto): ?string {
 
 function _ouvidoriaPromptAssunto(): string {
     return "Você classifica mensagens que clientes da Fastcar (empresa que compra e revende veículos) mandam pra OUVIDORIA.\n"
-        . "Responda SÓ um JSON: {\"assunto\":\"apreensao|distrato|quitacao|multa|defeito|documentos|pagamento|contrato|outro\"}.\n"
+        . "Responda SÓ um JSON: {\"assunto\":\"apreensao|distrato|quitacao|multa|manutencao|defeito|documentos|pagamento|contrato|outro\"}.\n"
         . "Se a mensagem misturar assuntos, escolha o PRIMEIRO desta lista que se aplica (o mais urgente).\n"
         . "- apreensao: o veículo foi preso, apreendido, guinchado, levado pro pátio, roubado ou furtado.\n"
         . "- distrato: quer cancelar/desfazer o negócio, desistir, devolver o veículo, dinheiro de volta.\n"
         . "- quitacao: quem VENDEU o veículo pra Fastcar e o banco do financiamento está ligando/cobrando, pergunta quando a Fastcar vai quitar o financiamento, nome negativado, notificação do banco.\n"
         . "- multa: multa de trânsito, notificação de autuação/penalidade, indicação/identificação de condutor, pontos na CNH.\n"
+        . "- manutencao: o cliente avisa que FEZ a manutenção pedida no termo (troca de óleo, filtro, câmbio, revisão) ou manda a nota/comprovante dela pra validar a garantia.\n"
         . "- defeito: problema mecânico/elétrico no veículo, defeito, quebrou, não liga, garantia, oficina.\n"
         . "- documentos: transferência, CRLV/documento do carro, licenciamento, IPVA, placa, recibo.\n"
         . "- pagamento: pagou parcela/entrada, manda comprovante, pergunta de boleto/pix/baixa de pagamento.\n"
@@ -158,10 +164,10 @@ function ouvidoriaAnalisarMidiaIA(string $bytes, string $mime): ?array {
     if (!$geminiKey || $bytes === '' || !preg_match('#^(image/|video/|application/pdf)#', $mime)) return null;
     $prompt = "Esse arquivo foi mandado por um cliente pra ouvidoria de uma empresa que compra e revende veículos. "
         . "Diga o assunto: comprovante de pagamento (pix, boleto, transferência) = pagamento; notificação de multa/infração de trânsito = multa; "
-        . "contrato ou distrato = contrato/distrato; cobrança/notificação do BANCO do financiamento (saldo devedor, quitação, busca e apreensão) = quitacao; auto/termo de apreensão, remoção ou recolhimento do veículo, boletim de ocorrência de roubo = apreensao; foto/vídeo de defeito, orçamento de oficina = defeito; CRLV, recibo, documento de transferência, IPVA/licenciamento = documentos; qualquer outra coisa = outro. "
+        . "contrato ou distrato = contrato/distrato; cobrança/notificação do BANCO do financiamento (saldo devedor, quitação, busca e apreensão) = quitacao; auto/termo de apreensão, remoção ou recolhimento do veículo, boletim de ocorrência de roubo = apreensao; nota fiscal, recibo ou ordem de serviço de oficina/troca de óleo de uma manutenção JÁ FEITA (óleo, filtro, câmbio, revisão) = manutencao; foto/vídeo de defeito, orçamento de oficina = defeito; CRLV, recibo, documento de transferência, IPVA/licenciamento = documentos; qualquer outra coisa = outro. "
         . "E descreva em 1 frase curta o que é (se for comprovante, diga valor, data e quem pagou quando estiver visível; se for multa: placa, data e valor da infração e o prazo pra indicar o condutor, quando estiver escrito). "
-        . "Se for comprovante de pagamento, preencha também \"comprovante\" com o que estiver escrito: valor (número, ex 850.00), data (AAAA-MM-DD), pagador (nome de quem pagou), recebedor (nome de quem recebeu), tipo (pix|boleto|transferencia|deposito|outro); campo que não estiver visível fica null. Se não for comprovante, \"comprovante\": null. "
-        . "Nunca invente o que não está visível. Responda SÓ um JSON: {\"assunto\":\"apreensao|distrato|quitacao|multa|defeito|documentos|pagamento|contrato|outro\",\"descricao\":\"...\",\"comprovante\":null}.";
+        . "Se for manutenção, diga na descrição o que foi feito, a data, o KM e a oficina quando estiver visível. Se for comprovante de pagamento, preencha também \"comprovante\" com o que estiver escrito: valor (número, ex 850.00), data (AAAA-MM-DD), pagador (nome de quem pagou), recebedor (nome de quem recebeu), tipo (pix|boleto|transferencia|deposito|outro); campo que não estiver visível fica null. Se não for comprovante, \"comprovante\": null. "
+        . "Nunca invente o que não está visível. Responda SÓ um JSON: {\"assunto\":\"apreensao|distrato|quitacao|multa|manutencao|defeito|documentos|pagamento|contrato|outro\",\"descricao\":\"...\",\"comprovante\":null}.";
     $r = geminiCallComMidia($prompt, $mime, base64_encode($bytes), $geminiKey, getConfig('gemini_model') ?: 'gemini-3.5-flash-lite', 300, 0.0);
     if ($r === '') return null;
     $desc = '';
@@ -347,6 +353,10 @@ function ouvidoriaMontarResposta(string $assunto, bool $temArquivo, bool $dentro
             return "{$oi}Sentimos muito pelo transtorno. Já avisamos nossa equipe pra verificar com prioridade. "
                 . "Pra agilizar, manda por aqui: a placa, onde o veículo está (pátio/delegacia), o motivo informado e a foto do termo de apreensão/remoção (ou do boletim de ocorrência, se foi roubo/furto). "
                 . ($dentroHorario ? 'Um atendente te responde por aqui em breve.' : 'Nosso horário de atendimento da ouvidoria é de segunda a sexta, das 10h às 19h — vamos tratar logo no próximo dia útil.');
+        case 'manutencao':
+            return $temArquivo
+                ? "{$oi}Recebemos o comprovante da manutenção ✅ A equipe confere e confirma a sua garantia de motor e câmbio. {$horario}"
+                : "{$oi}Pra validar a sua garantia de motor e câmbio, manda por aqui a foto da nota ou do comprovante da oficina (troca de óleo, filtro, câmbio), com a data e o KM. {$horario}";
         case 'defeito':
             return $temArquivo
                 ? "{$oi}Recebemos ✅ Se tiver mais fotos, vídeo ou orçamento da oficina, pode mandar por aqui. {$horario}"
@@ -805,7 +815,7 @@ function processarMensagemOuvidoria(array $payload, ?array $instancia = null): a
         salvarMidiaWhatsappRecebida($msgId, $bytes, $mime ?: 'application/octet-stream', $tipoRegistro, (int)$cli['id'], (string)$cli['nome']);
     }
     // Comprovante de pagamento: avisa o número do sistema + sino do financeiro.
-    if (!empty($analise) && ($analise['assunto'] === 'pagamento' || !empty($analise['comprovante']))) {
+    if (!empty($analise) && $analise['assunto'] !== 'manutencao' && ($analise['assunto'] === 'pagamento' || !empty($analise['comprovante']))) {
         $nomeAviso = (string)($cli['nome'] ?? '');
         if ($nomeAviso === '') {
             $st = getDB()->prepare('SELECT comprador_nome FROM vendas WHERE comprador_telefone = ? ORDER BY id DESC LIMIT 1');
@@ -839,6 +849,20 @@ function processarMensagemOuvidoria(array $payload, ?array $instancia = null): a
     if ($curta && !ouvidoriaClassificarPorPalavra($textoUtil) && ($ativosCurta = ouvidoriaTicketsAtivos($telNorm))) $assunto = (string)$ativosCurta[0]['assunto'];
     $assunto = $assunto ?: 'outro';
     if ($assunto !== 'outro' || $conv['assunto'] === '') ouvidoriaSalvarConversa($telNorm, ['assunto' => $assunto]);
+
+    // 10/12/2026: comprovante da manutenção obrigatória (foto/PDF) → liga à
+    // vistoria da venda e avisa a equipe pra validar a garantia. Nunca valida sozinho.
+    if ($assunto === 'manutencao' && $temArquivo && $msgId > 0) {
+        try {
+            require_once __DIR__ . '/../../includes/veiculo_avaliacoes.php';
+            $avGar = veiculoGarantiaRegistrarComprovante($telNorm, (int)$msgId, !empty($conv['venda_id']) ? (int)$conv['venda_id'] : null);
+            if ($avGar) {
+                if (empty($conv['venda_id'])) ouvidoriaSalvarConversa($telNorm, ['venda_id' => (int)$avGar['venda_id']]);
+                auditoriaRegistrar('garantia_comprovante_recebido', null, 'Sistema', 'venda', (int)$avGar['venda_id'],
+                    "Comprovante de manutenção recebido na Ouvidoria ({$telNorm}) — vistoria #{$avGar['id']}.");
+            }
+        } catch (Throwable $e) {}
+    }
 
     $resumoNotif = ($conv['nome'] ?: $telNorm) . ': ' . ($textoUtil !== '' ? $textoUtil : (str_starts_with($texto, '[') ? 'mandou ' . $tipoRegistro : $texto));
     $ticket = null; $ticketNovo = false;

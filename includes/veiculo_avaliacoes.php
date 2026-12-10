@@ -996,6 +996,191 @@ function definirClausulaResponsabilidadeTermo(int $avaliacaoId, bool $incluir): 
     $stmt->execute([$incluir ? 1 : 0, $avaliacaoId]);
 }
 
+/* ---------------------------------------------------------------------------
+ * 10/12/2026, "termo de retirada do veículo — condições em vermelho que o
+ * cliente é obrigado a fazer troca de óleo, filtro, motor, câmbio" + "cliente
+ * enviar comprovante na ouvidoria para validar garantia de motor câmbio".
+ * Opcional por vistoria de VENDA (termo_manutencao_json; '' = nunca decidido
+ * → a tela já vem marcada com o padrão; {"incluir":0} = sem manutenção).
+ * O comprovante chega pelo WhatsApp da Ouvidoria (assunto 'manutencao') e a
+ * equipe valida/recusa no card da venda — a IA nunca valida sozinha.
+ * ⚠️ Texto escrito pelo sistema — revisar com o Jean.
+ * ------------------------------------------------------------------------- */
+const VEICULO_MANUTENCAO_ITENS = [
+    'oleo_motor'         => 'Troca do óleo do motor',
+    'filtro_oleo'        => 'Troca do filtro de óleo',
+    'oleo_cambio'        => 'Troca do óleo do câmbio',
+    'filtro_ar'          => 'Troca do filtro de ar',
+    'filtro_combustivel' => 'Troca do filtro de combustível',
+];
+const VEICULO_MANUTENCAO_PADRAO = [
+    'incluir' => 1, 'itens' => ['oleo_motor', 'filtro_oleo', 'oleo_cambio'], 'outro' => '',
+    'prazo_dias' => 7, 'prazo_km' => 500, 'garantia_dias' => 90,
+];
+const VEICULO_OUVIDORIA_NUMERO_PADRAO = '(11) 97816-4525';
+
+/** Número da Ouvidoria impresso no termo (Configurações → Ouvidoria, senão o padrão). */
+function veiculoNumeroOuvidoria(): string {
+    $n = trim((string)(getConfig('ouvidoria_numero_publico') ?: ''));
+    return $n !== '' ? $n : VEICULO_OUVIDORIA_NUMERO_PADRAO;
+}
+
+/** Limpa o que veio do formulário. Devolve sempre um array com 'incluir'. */
+function veiculoManutencaoNormalizar($dados): array {
+    if (!is_array($dados)) return ['incluir' => 0];
+    if (empty($dados['incluir'])) return ['incluir' => 0];
+    $itens = array_values(array_intersect(array_keys(VEICULO_MANUTENCAO_ITENS), (array)($dados['itens'] ?? [])));
+    $outro = mb_substr(trim(strip_tags((string)($dados['outro'] ?? ''))), 0, 80);
+    if (!$itens && $outro === '') return ['incluir' => 0];
+    $int = fn($v, $max) => max(0, min($max, (int)$v));
+    return [
+        'incluir' => 1, 'itens' => $itens, 'outro' => $outro,
+        'prazo_dias' => $int($dados['prazo_dias'] ?? 0, 365),
+        'prazo_km' => $int($dados['prazo_km'] ?? 0, 100000),
+        'garantia_dias' => $int($dados['garantia_dias'] ?? 0, 3650),
+    ];
+}
+
+/** Manutenção gravada na vistoria (null = termo sem manutenção obrigatória). */
+function veiculoManutencao(array $av): ?array {
+    $raw = (string)($av['termo_manutencao_json'] ?? '');
+    if ($raw === '') return null;
+    $m = veiculoManutencaoNormalizar(json_decode($raw, true));
+    return !empty($m['incluir']) ? $m : null;
+}
+
+/** O que a tela mostra: o gravado, ou o padrão se nunca foi decidido. */
+function veiculoManutencaoParaForm(array $av): array {
+    $raw = (string)($av['termo_manutencao_json'] ?? '');
+    if ($raw === '') return VEICULO_MANUTENCAO_PADRAO;
+    $m = veiculoManutencaoNormalizar(json_decode($raw, true));
+    return $m + ['itens' => [], 'outro' => '', 'prazo_dias' => VEICULO_MANUTENCAO_PADRAO['prazo_dias'],
+        'prazo_km' => VEICULO_MANUTENCAO_PADRAO['prazo_km'], 'garantia_dias' => VEICULO_MANUTENCAO_PADRAO['garantia_dias']];
+}
+
+function veiculoManutencaoRotulos(array $m): array {
+    $r = [];
+    foreach ($m['itens'] ?? [] as $k) { if (isset(VEICULO_MANUTENCAO_ITENS[$k])) $r[] = VEICULO_MANUTENCAO_ITENS[$k]; }
+    if (($m['outro'] ?? '') !== '') $r[] = $m['outro'];
+    return $r;
+}
+
+function veiculoManutencaoPrazoTexto(array $m): string {
+    $p = [];
+    if (!empty($m['prazo_dias'])) $p[] = $m['prazo_dias'] . ' dia' . ($m['prazo_dias'] > 1 ? 's' : '');
+    if (!empty($m['prazo_km'])) $p[] = number_format((int)$m['prazo_km'], 0, ',', '.') . ' km';
+    if (!$p) return 'logo após a retirada';
+    return 'em até ' . implode(' ou ', $p) . ' da retirada' . (count($p) > 1 ? ' (o que vier primeiro)' : '');
+}
+
+/** Parágrafos da caixa vermelha (PDF e página do comprador). */
+function veiculoManutencaoTextos(array $m): array {
+    $num = veiculoNumeroOuvidoria();
+    $gar = !empty($m['garantia_dias']) ? " ({$m['garantia_dias']} dias contados da retirada)" : '';
+    return [
+        'titulo' => 'MANUTENÇÃO OBRIGATÓRIA PELO COMPRADOR',
+        'intro' => 'O comprador se obriga a realizar, por sua conta, ' . veiculoManutencaoPrazoTexto($m) . ':',
+        'garantia' => "A garantia de motor e câmbio{$gar} só fica valendo se o comprador enviar a nota fiscal ou o comprovante dessa manutenção pelo WhatsApp da Ouvidoria da FASTCAR — {$num} — dentro do prazo acima.",
+        'sem' => 'Sem o comprovante no prazo, a garantia de motor e câmbio não vale, e a falta da manutenção, bem como qualquer dano dela decorrente, é de inteira responsabilidade do comprador.',
+    ];
+}
+
+/** Grava a manutenção do termo. Nunca muda termo já confirmado. */
+function definirManutencaoTermo(int $avaliacaoId, array $m): void {
+    $m = veiculoManutencaoNormalizar($m);
+    getDB()->prepare("UPDATE veiculo_avaliacoes SET termo_manutencao_json = ?
+        WHERE id = ? AND tipo = 'venda' AND COALESCE(termo_status, '') != 'confirmado'")
+        ->execute([json_encode($m, JSON_UNESCAPED_UNICODE), $avaliacaoId]);
+}
+
+/** Data/hora da retirada = confirmação do termo. */
+function veiculoGarantiaPrazoAte(array $av, array $m): ?string {
+    $base = (string)($av['termo_assinado_em'] ?? '');
+    if ($base === '' || empty($m['prazo_dias'])) return null;
+    return date('Y-m-d', strtotime($base . ' +' . (int)$m['prazo_dias'] . ' days'));
+}
+
+/**
+ * Situação da garantia de motor/câmbio. null = sem manutenção no termo, ou
+ * termo ainda não confirmado (a garantia só começa na retirada).
+ * ['codigo','rotulo','classe'] — classe: ok | aviso | atraso.
+ */
+function veiculoGarantiaSituacao(array $av): ?array {
+    $m = veiculoManutencao($av);
+    if (!$m || ($av['termo_status'] ?? '') !== 'confirmado') return null;
+    $st = (string)($av['garantia_status'] ?? '');
+    if ($st === 'validada') {
+        $ate = !empty($m['garantia_dias']) ? ' até ' . date('d/m/Y', strtotime($av['termo_assinado_em'] . ' +' . (int)$m['garantia_dias'] . ' days')) : '';
+        return ['codigo' => 'validada', 'rotulo' => '✅ Garantia válida' . $ate, 'classe' => 'ok'];
+    }
+    if ($st === 'recebido') return ['codigo' => 'recebido', 'rotulo' => '⏳ Comprovante recebido — aguardando conferência', 'classe' => 'aviso'];
+    $prazo = veiculoGarantiaPrazoAte($av, $m);
+    if ($prazo && date('Y-m-d') > $prazo) {
+        return ['codigo' => 'vencido', 'rotulo' => '❌ Prazo vencido sem comprovante — garantia perdida', 'classe' => 'atraso'];
+    }
+    $falta = $prazo ? (int)round((strtotime($prazo) - strtotime(date('Y-m-d'))) / 86400) : null;
+    $rot = $st === 'recusada' ? '❌ Comprovante recusado — aguardando outro' : '⏳ Aguardando comprovante';
+    if ($falta !== null) $rot .= ' (' . ($falta === 0 ? 'vence hoje' : "faltam {$falta} dia" . ($falta > 1 ? 's' : '')) . ')';
+    return ['codigo' => $st === 'recusada' ? 'recusada' : 'aguardando', 'rotulo' => $rot, 'classe' => $st === 'recusada' ? 'atraso' : 'aviso'];
+}
+
+/** Vistoria de venda (com manutenção, termo confirmado) mais recente de uma venda. */
+function veiculoGarantiaDaVenda(int $vendaId): ?array {
+    $st = getDB()->prepare("SELECT id FROM veiculo_avaliacoes WHERE venda_id = ? AND tipo = 'venda'
+        AND termo_status = 'confirmado' AND COALESCE(termo_manutencao_json, '') != '' ORDER BY id DESC");
+    $st->execute([$vendaId]);
+    foreach ($st->fetchAll() as $r) {
+        $av = buscarAvaliacao((int)$r['id']);
+        if ($av && veiculoManutencao($av)) return $av;
+    }
+    return null;
+}
+
+/**
+ * Comprovante de manutenção chegou na Ouvidoria: liga à vistoria certa (venda
+ * ligada à conversa, senão pelo telefone do comprador). Nunca valida — só
+ * marca "recebido" e avisa a equipe. Devolve a vistoria ligada, ou null.
+ */
+function veiculoGarantiaRegistrarComprovante(string $telefone, int $msgId, ?int $vendaIdConversa = null): ?array {
+    $db = getDB();
+    $vendaIds = [];
+    if ($vendaIdConversa) $vendaIds[] = $vendaIdConversa;
+    $st = $db->prepare("SELECT id FROM vendas WHERE comprador_telefone = ? ORDER BY id DESC");
+    $st->execute([$telefone]);
+    foreach ($st->fetchAll() as $r) $vendaIds[] = (int)$r['id'];
+    foreach (array_unique($vendaIds) as $vid) {
+        $av = veiculoGarantiaDaVenda((int)$vid);
+        if (!$av || ($av['garantia_status'] ?? '') === 'validada') continue;
+        $db->prepare("UPDATE veiculo_avaliacoes SET garantia_status = 'recebido', garantia_comprovante_msg_id = ?,
+            garantia_comprovante_em = datetime('now','localtime'), garantia_obs = '' WHERE id = ?")
+            ->execute([$msgId, (int)$av['id']]);
+        try {
+            require_once __DIR__ . '/notificacoes.php';
+            $veiculo = trim($av['veiculo_marca'] . ' ' . $av['veiculo_modelo'] . ' ' . $av['veiculo_placa']);
+            foreach (destinatariosNotificacao(!empty($av['venda_responsavel_id']) ? (int)$av['venda_responsavel_id'] : null) as $uid) {
+                criarNotificacao((int)$uid, 'garantia_comprovante', '🛠️ Comprovante de manutenção recebido',
+                    trim((string)$av['comprador_nome']) . " — {$veiculo}. Confira e valide a garantia de motor e câmbio.",
+                    '/admin/venda.php?id=' . (int)$av['venda_id'] . '#garantia');
+            }
+        } catch (Throwable $e) {}
+        return $av;
+    }
+    return null;
+}
+
+/** Equipe valida ou recusa o comprovante (card da venda). */
+function veiculoGarantiaDecidir(int $avaliacaoId, bool $validar, int $usuarioId, string $obs = ''): array {
+    $av = buscarAvaliacao($avaliacaoId);
+    if (!$av || !veiculoManutencao($av) || ($av['termo_status'] ?? '') !== 'confirmado') {
+        return ['ok' => false, 'erro' => 'Essa vistoria não tem manutenção obrigatória no termo.'];
+    }
+    if (!$validar && trim($obs) === '') return ['ok' => false, 'erro' => 'Diga o motivo da recusa.'];
+    getDB()->prepare("UPDATE veiculo_avaliacoes SET garantia_status = ?, garantia_validada_em = datetime('now','localtime'),
+        garantia_validada_por = ?, garantia_obs = ? WHERE id = ?")
+        ->execute([$validar ? 'validada' : 'recusada', $usuarioId, mb_substr(clean($obs), 0, 300), $avaliacaoId]);
+    return ['ok' => true, 'erro' => null, 'avaliacao' => $av];
+}
+
 function gerarEEnviarTermoAvaliacao(int $avaliacaoId): array {
     $av = buscarAvaliacao($avaliacaoId);
     if (!$av) {

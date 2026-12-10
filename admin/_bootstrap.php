@@ -103,7 +103,7 @@ if (($_SESSION['admin_perfil'] ?? '') === 'vendedor') {
         // 08/10/2026 — assinatura presencial na retirada do veículo,
         // serve a imagem desenhada na tela (mesma trava de
         // ver_avaliacao_foto.php, acima).
-        'ver_assinatura_retirada.php',
+        'ver_assinatura_retirada.php', 'ver_comprovante_garantia.php',
         'promissorias.php', 'meu_perfil.php', 'logout.php',
         // 27/10/2026 — busca FIPE pela placa no card "📊 Valor FIPE do veículo" da venda.
         'fipe_ajax.php',

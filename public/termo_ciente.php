@@ -59,6 +59,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ((string)($_POST['acao'] ?? '') === 'confirmar') {
         if (empty($_POST['concordo'])) {
             $erro = 'Marque a caixinha confirmando que leu as informações antes de continuar.';
+        } elseif (veiculoManutencao($av) && empty($_POST['ciente_manutencao'])) {
+            $erro = 'Marque a caixinha da manutenção obrigatória antes de continuar.';
         } else {
             $ip = auditoriaClienteIp();
             $ua = (string)($_SERVER['HTTP_USER_AGENT'] ?? '');
@@ -156,6 +158,12 @@ button { width: 100%; margin-top: 18px; padding: 14px; border: none; border-radi
 .conf-wrap { text-align: center; }
 .clausula-resp { margin-top: 16px; padding: 12px 14px; border-radius: 10px; border: 2px solid var(--blue); background: #eef3ff; font-size: 13px; color: var(--texto); }
 .clausula-resp p { margin: 6px 0 0; }
+.caixa-mnt { margin-top: 16px; padding: 12px 14px; border-radius: 10px; border: 2px solid #c62828; background: #fdecec; font-size: 13.5px; color: #7a1414; }
+.caixa-mnt strong.t { color: #c62828; display: block; margin-bottom: 4px; }
+.caixa-mnt ul { margin: 6px 0; padding-left: 20px; color: #c62828; font-weight: 700; }
+.caixa-mnt p { margin: 6px 0 0; }
+.check-linha.mnt { border: 2px solid #c62828; background: #fdecec; border-radius: 10px; padding: 10px; color: #7a1414; font-weight: 600; }
+.check-linha.mnt input { accent-color: #c62828; width: 22px; height: 22px; }
 .rodape-empresa { text-align: center; font-size: 11.5px; color: #6b7aa0; line-height: 1.7; margin-top: 28px;
     padding: 18px 16px 4px; border-top: 2px solid transparent;
     border-image: linear-gradient(90deg, transparent, var(--blue) 50%, transparent) 1; }
@@ -184,6 +192,13 @@ button { width: 100%; margin-top: 18px; padding: 14px; border: none; border-radi
         <?php if (($av['termo_ciente_ressalva'] ?? '') !== ''): ?>
             <div class="alerta-info" style="text-align:left;margin-top:10px">
                 <strong>Sua observação:</strong><br><?= nl2br(e($av['termo_ciente_ressalva'])) ?>
+            </div>
+        <?php endif; ?>
+        <?php if ($mntConf = veiculoManutencao($av)): $prazoAte = veiculoGarantiaPrazoAte($av, $mntConf); ?>
+            <div class="caixa-mnt" style="text-align:left">
+                <strong class="t">⚠️ Não esqueça a manutenção obrigatória</strong>
+                <ul><?php foreach (veiculoManutencaoRotulos($mntConf) as $rot): ?><li><?= e($rot) ?></li><?php endforeach; ?></ul>
+                <p><?= $prazoAte ? 'Prazo: até <strong>' . date('d/m/Y', strtotime($prazoAte)) . '</strong>' . (!empty($mntConf['prazo_km']) ? ' ou ' . number_format((int)$mntConf['prazo_km'], 0, ',', '.') . ' km' : '') . '. ' : '' ?>Mande a nota/comprovante no WhatsApp da Ouvidoria <strong><?= e(veiculoNumeroOuvidoria()) ?></strong> pra validar sua garantia de motor e câmbio.</p>
             </div>
         <?php endif; ?>
         <p style="color:#888;font-size:12px;margin-top:14px">Guardamos esse registro pra controle interno. Qualquer divergência, é só falar com quem te atendeu.</p>
@@ -240,6 +255,16 @@ button { width: 100%; margin-top: 18px; padding: 14px; border: none; border-radi
             </div>
         <?php endif; ?>
 
+        <?php $mntPub = veiculoManutencao($av); if ($mntPub): $mntTxt = veiculoManutencaoTextos($mntPub); ?>
+            <div class="caixa-mnt">
+                <strong class="t">⚠️ <?= e($mntTxt['titulo']) ?></strong>
+                <?= e($mntTxt['intro']) ?>
+                <ul><?php foreach (veiculoManutencaoRotulos($mntPub) as $rot): ?><li><?= e($rot) ?></li><?php endforeach; ?></ul>
+                <p><strong>📲 <?= e($mntTxt['garantia']) ?></strong></p>
+                <p><?= e($mntTxt['sem']) ?></p>
+            </div>
+        <?php endif; ?>
+
         <p style="font-size:12px;color:#888;margin-top:16px">
             Este documento é um registro interno da FASTCAR SOLUTIONS, feito só pra controle da entrega —
             não é um contrato nem substitui o contrato de venda, que você já assinou separadamente.
@@ -255,6 +280,12 @@ button { width: 100%; margin-top: 18px; padding: 14px; border: none; border-radi
                 <input type="checkbox" name="concordo" id="concordo" value="1" required>
                 <label for="concordo" style="margin:0">Li as informações acima e estou de acordo com o estado do veículo na entrega.</label>
             </div>
+            <?php if ($mntPub): ?>
+            <div class="check-linha mnt">
+                <input type="checkbox" name="ciente_manutencao" id="ciente_manutencao" value="1" required>
+                <label for="ciente_manutencao" style="margin:0">Estou ciente de que devo fazer a manutenção acima e mandar o comprovante pela Ouvidoria: <?= e(veiculoNumeroOuvidoria()) ?>; sem ele perco a garantia de motor e câmbio.</label>
+            </div>
+            <?php endif; ?>
             <button type="submit">✅ Estou ciente, confirmar recebimento</button>
         </form>
     </div>

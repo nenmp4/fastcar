@@ -110,6 +110,43 @@ function gerarPdfTermoAvaliacao(array $av, array $itens, ?array $score = null, ?
         }
     }
 
+    // 10/12/2026, manutenção obrigatória em VERMELHO + garantia de motor e
+    // câmbio condicionada ao comprovante mandado na Ouvidoria (só venda).
+    $mnt = $av['tipo'] === 'venda' ? veiculoManutencao($av) : null;
+    if ($mnt) {
+        $txt = veiculoManutencaoTextos($mnt);
+        $pdf->Ln(4);
+        if ($pdf->GetY() > 230) $pdf->AddPage();
+        $y0 = $pdf->GetY();
+        $pdf->SetTextColor(198, 40, 40);
+        $pdf->SetX(23);
+        $pdf->SetFont('Helvetica', 'B', 10.5);
+        $pdf->MultiCell(164, 6, _pdfTexto($txt['titulo']));
+        $pdf->SetFont('Helvetica', '', 9.5);
+        $pdf->SetX(23);
+        $pdf->MultiCell(164, 5, _pdfTexto($txt['intro']));
+        $pdf->SetFont('Helvetica', 'B', 9.5);
+        foreach (veiculoManutencaoRotulos($mnt) as $rot) {
+            $pdf->SetX(27);
+            $pdf->MultiCell(160, 5, _pdfTexto('• ' . $rot));
+        }
+        $pdf->Ln(1);
+        $pdf->SetFont('Helvetica', 'B', 9.5);
+        $pdf->SetX(23);
+        $pdf->MultiCell(164, 5, _pdfTexto($txt['garantia']));
+        $pdf->SetFont('Helvetica', '', 9.5);
+        $pdf->SetX(23);
+        $pdf->MultiCell(164, 5, _pdfTexto($txt['sem']));
+        $y1 = $pdf->GetY() + 2;
+        $pdf->SetDrawColor(198, 40, 40);
+        $pdf->SetLineWidth(0.6);
+        if ($pdf->PageNo() > 0 && $y1 > $y0) $pdf->Rect(20, $y0 - 2, 170, $y1 - $y0 + 2);
+        $pdf->SetLineWidth(0.2);
+        $pdf->SetDrawColor(0, 0, 0);
+        $pdf->SetTextColor(0, 0, 0);
+        $pdf->SetY($y1 + 2);
+    }
+
     // 08/10/2026, assinatura presencial — quando o comprador assinou
     // direto na tela do avaliador (em vez do link por e-mail), embute a
     // imagem desenhada de verdade no PDF, como prova visual a mais além
