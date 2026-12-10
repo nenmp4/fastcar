@@ -1984,6 +1984,9 @@ function adicionarParteEntrada() {
                                         <button type="submit" class="chip-acao">📲 Reenviar (WhatsApp)</button>
                                     </form>
                                 <?php endif; ?>
+                                <?php if ($_SESSION['admin_perfil'] === 'super_admin' && !empty($v['comprador_telefone'])): ?>
+                                    <a class="chip-acao" href="/admin/ouvidoria_inbox.php?nova=1&amp;nova_tel=<?= e(rawurlencode((string)$v['comprador_telefone'])) ?>&amp;nova_nome=<?= e(rawurlencode((string)$v['comprador_nome'])) ?>&amp;nova_venda=<?= (int)$v['id'] ?>">📣 Chamar pela Ouvidoria</a>
+                                <?php endif; ?>
                                 <?php if ($ct['envio_email_status'] === 'entregue'): ?>
                                     <span class="status-linha" style="color:#2a7a3b">📧 e-mail entregue <?= $ct['envio_email_em'] ? date('d/m H:i', strtotime($ct['envio_email_em'])) : '' ?></span>
                                 <?php elseif ($ct['envio_email_status'] === 'sem_email'): ?>

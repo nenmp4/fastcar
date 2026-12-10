@@ -226,6 +226,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $r = ouvidoriaExcluirMensagem((int)($_POST['mensagem_id'] ?? 0), $telPost, (int)$_SESSION['admin_id']);
             if ($r['ok']) $sucesso = $r['msg']; else $erro = $r['erro'];
             $telefoneAtivo = $telPost;
+        } elseif ($acao === 'nova_conversa') {
+            // 10/12/2026, "quero chamar cliente pelo inbox ouvidoria / adicionar contato".
+            $telNovo = normalizarTelefone((string)($_POST['telefone'] ?? ''));
+            if (strlen($telNovo) < 12) {
+                $erro = 'Telefone inválido — informe DDD + número.';
+            } else {
+                $nomeNovo = trim(strip_tags((string)($_POST['nome'] ?? '')));
+                $jaTinha = (int)getDB()->query("SELECT COUNT(*) FROM whatsapp_mensagens WHERE canal = 'ouvidoria' AND telefone = " . getDB()->quote($telNovo))->fetchColumn() > 0;
+                // Conversa nova chamada pela equipe: a IA não entra no meio. Conversa que já existia fica como estava.
+                $campos = $jaTinha ? [] : ['ia_pausada' => 1];
+                if ($nomeNovo !== '' && ouvidoriaConversa($telNovo)['nome'] === '') $campos['nome'] = mb_substr($nomeNovo, 0, 80);
+                $vendaNova = (int)($_POST['venda_id'] ?? 0);
+                if ($vendaNova > 0 && ouvidoriaResumoNegocio('venda', $vendaNova) && empty(ouvidoriaConversa($telNovo)['venda_id'])) $campos['venda_id'] = $vendaNova;
+                ouvidoriaSalvarConversa($telNovo, $campos);
+                auditoriaRegistrar('ouvidoria_conversa_iniciada', (int)$_SESSION['admin_id'], (string)$_SESSION['admin_nome'], 'ouvidoria', null, "Nova conversa da ouvidoria com {$telNovo}" . (isset($campos['nome']) ? " ({$campos['nome']})" : '') . '.');
+                header('Location: /admin/ouvidoria_inbox.php?telefone=' . rawurlencode($telNovo));
+                exit;
+            }
         } elseif ($acao === 'enviar_mensagem' && $telPost) {
             $resultado = enviarMensagemManualOuvidoria($telPost, (string)($_POST['texto'] ?? ''), (int)$_SESSION['admin_id']);
             if ($viaAjax) {
@@ -276,9 +294,21 @@ $contatoAtivo = null;
 foreach ($conversas as $c) {
     if ($c['telefone'] === $telefoneAtivo) { $contatoAtivo = $c; break; }
 }
-if ($telefoneAtivo && !$contatoAtivo && $mensagens) {
+if ($telefoneAtivo && !$contatoAtivo && ($mensagens || strlen($telefoneAtivo) >= 12)) {
     $conv = ouvidoriaConversa($telefoneAtivo);
-    $contatoAtivo = ['telefone' => $telefoneAtivo, 'nome' => $conv['nome'], 'assunto' => $conv['assunto'], 'ia_pausada' => $conv['ia_pausada']];
+    $nomeConv = (string)$conv['nome'];
+    if ($nomeConv === '') {
+        // Conversa nova: tenta o nome do comprador/cliente com esse telefone.
+        $stN = getDB()->prepare("SELECT comprador_nome FROM vendas WHERE comprador_telefone = ? AND comprador_nome != '' ORDER BY id DESC LIMIT 1");
+        $stN->execute([$telefoneAtivo]);
+        $nomeConv = (string)($stN->fetchColumn() ?: '');
+        if ($nomeConv === '') {
+            $stN = getDB()->prepare("SELECT nome FROM clientes WHERE telefone = ? LIMIT 1");
+            $stN->execute([$telefoneAtivo]);
+            $nomeConv = (string)($stN->fetchColumn() ?: '');
+        }
+    }
+    $contatoAtivo = ['telefone' => $telefoneAtivo, 'nome' => $nomeConv, 'assunto' => $conv['assunto'], 'ia_pausada' => $conv['ia_pausada']];
 }
 $negocios = $contatoAtivo ? ouvidoriaNegociosDoTelefone($telefoneAtivo) : ['vendas' => [], 'oportunidades' => []];
 // Negócio vinculado (escolhido pela equipe) ou, sem vínculo, sugestão pelo telefone.
@@ -409,6 +439,9 @@ body.ouv-page .breadcrumb { display: none; }
 .ouv-vinculo { display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center; padding:8px 20px; border-bottom:1px solid var(--borda); background:var(--fundo); font-size:12.5px; }
 .ouv-vinculo-info { flex:1; min-width:220px; overflow-wrap:anywhere; }
 #ouv-busca-box input { margin:6px 0; }
+.ouv-nova { border-bottom: 1px solid var(--borda); }
+.ouv-nova summary { padding: 10px 12px; cursor: pointer; font-size: 14px; font-weight: 600; color: var(--azul); min-height: 44px; display: flex; align-items: center; }
+.wpp-sidebar .ouv-nova-form { padding: 0 12px 12px; border-bottom: 0; display: flex; flex-direction: column; gap: 6px; }
 .ouv-res-item { display:flex; justify-content:space-between; gap:8px; align-items:center; padding:6px 8px; border:1px solid var(--borda); border-radius:8px; margin-bottom:4px; background:var(--superficie); }
 .ouv-res-item form { margin:0; }
 .ouv-res-item button { margin:0; width:auto; padding:6px 12px; font-size:12.5px; }
@@ -518,6 +551,17 @@ body.ouv-page .breadcrumb { display: none; }
             </div>
             <?php if ($busca !== '' || $assuntoFiltro !== '' || $statusFiltro !== '' || $ordem !== ''): ?><a href="?<?= $aba !== '' ? 'aba=' . e($aba) : '' ?>" class="ouv-limpar">limpar filtros</a><?php endif; ?>
         </form>
+        <details class="ouv-nova"<?= isset($_GET['nova']) ? ' open' : '' ?>>
+            <summary>➕ Chamar cliente / adicionar contato</summary>
+            <form method="post" class="ouv-nova-form">
+                <?= csrfField() ?>
+                <input type="hidden" name="acao" value="nova_conversa">
+                <input type="tel" name="telefone" required placeholder="WhatsApp com DDD" inputmode="numeric" value="<?= e((string)($_GET['nova_tel'] ?? '')) ?>">
+                <input type="text" name="nome" placeholder="Nome (opcional)" maxlength="80" value="<?= e((string)($_GET['nova_nome'] ?? '')) ?>">
+                <?php if ((int)($_GET['nova_venda'] ?? 0) > 0): ?><input type="hidden" name="venda_id" value="<?= (int)$_GET['nova_venda'] ?>"><?php endif; ?>
+                <button type="submit">Abrir conversa</button>
+            </form>
+        </details>
         <div class="wpp-lista" id="wpp-lista">
             <?php if (!$conversas): ?>
                 <p class="ouv-lista-vazia">
@@ -568,7 +612,7 @@ body.ouv-page .breadcrumb { display: none; }
         <?php if (!$telefoneAtivo || !$contatoAtivo): ?>
             <div class="wpp-vazio">
                 👈 Selecione uma conversa pra ver o histórico e responder.<br>
-                <small>A ouvidoria só responde quem escreve — não inicia conversa.</small>
+                <small>A IA da ouvidoria só responde quem escreve. Pra chamar um cliente, use "➕ Chamar cliente" na lista.</small>
             </div>
         <?php else: ?>
             <div class="wpp-chat-header">
