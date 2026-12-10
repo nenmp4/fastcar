@@ -237,6 +237,7 @@ function enviarAnexoManualOuvidoria(string $telefone, string $conteudoBase64, st
     $waId = evolutionConsumirUltimoIdEnviado(); // guarda o id: o eco do WhatsApp nunca duplica a mensagem
     $rotulo = ($ehImagem ? '📷 ' : '📎 ') . $nome . ($ehImagem && $legenda !== '' ? "\n" . $legenda : '');
     $id = (int)registrarMensagem($tel, 'out', $rotulo, $waId ?: null, false, $ehImagem ? 'image' : 'document', $usuarioId);
+    if ($id && $waId) getDB()->prepare("UPDATE whatsapp_mensagens SET status_entrega = 'enviado' WHERE id = ? AND COALESCE(status_entrega,'') = ''")->execute([$id]);
     if ($id > 0) {
         $st = getDB()->prepare('SELECT id, nome FROM clientes WHERE telefone = ?');
         $st->execute([$tel]);

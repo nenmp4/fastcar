@@ -39,6 +39,22 @@ if (isset($_GET['ajax']) && $_GET['ajax'] === 'novas') {
     exit;
 }
 
+// ✓ / ✓✓ / ✓✓ azul das mensagens enviadas (10/12/2026) — gravados pelo
+// webhook (MESSAGES_UPDATE → inboxProcessarStatusEvolution()).
+if (isset($_GET['ajax']) && $_GET['ajax'] === 'status') {
+    header('Content-Type: application/json');
+    $out = [];
+    if ($telefoneAtivo) {
+        $st = getDB()->prepare("SELECT id, status_entrega FROM whatsapp_mensagens
+                                WHERE telefone = ? AND canal = 'ouvidoria' AND direcao = 'out' AND COALESCE(status_entrega,'') != ''
+                                ORDER BY id DESC LIMIT 80");
+        $st->execute([$telefoneAtivo]);
+        foreach ($st->fetchAll() as $r) $out[] = ['id' => (int)$r['id'], 'status' => (string)$r['status_entrega']];
+    }
+    echo json_encode(['mensagens' => $out]);
+    exit;
+}
+
 if (isset($_GET['ajax']) && $_GET['ajax'] === 'anteriores') {
     header('Content-Type: application/json');
     $antesDe = (int)($_GET['before_id'] ?? 0);
@@ -313,6 +329,8 @@ body.wpp-page > .wpp-wrap { display: flex; flex: 1 1 0; min-height: 0; }
 .wpp-chat-header { padding: 14px 20px; border-bottom: 1px solid var(--borda); display: flex; justify-content: space-between; align-items: center; background: var(--superficie); }
 .wpp-thread { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; background: var(--fundo); }
 .wpp-thread .msg small { display: block; margin-top: 3px; opacity: .65; font-size: 10.5px; }
+.wpp-tick { font-size: 11px; color: var(--texto-fraco); margin-left: 4px; letter-spacing: -2px; }
+.wpp-tick.lido { color: var(--azul); }
 .ouv-msg-excluir { background: none; border: none; box-shadow: none; padding: 0 4px; margin: 0 0 0 6px; color: var(--texto-fraco); font-size: 12px; cursor: pointer; min-height: 0; opacity: 0; }
 .msg:hover .ouv-msg-excluir, .ouv-msg-excluir:focus { opacity: 1; }
 .ouv-msg-excluir:hover { color: var(--vermelho); }
@@ -736,6 +754,7 @@ body.ouv-page .breadcrumb { display: none; }
                         <small>
                             <?= date('d/m H:i', strtotime($m['created_at'])) ?>
                             <?= $m['usuario_nome'] ? ' · 👤 ' . e($m['usuario_nome']) : (!empty($m['enviado_por_ia']) ? ' · 🤖 IA' : '') ?>
+                            <?= inboxTicksHtml($m) ?>
                             <button type="button" class="ouv-msg-excluir" data-id="<?= (int)$m['id'] ?>" data-todos="<?= inboxPodeApagarMensagem($m) ? '1' : '0' ?>"
                                     title="<?= inboxPodeApagarMensagem($m) ? 'Apagar pra todos' : 'Excluir do sistema' ?>" aria-label="Excluir mensagem">🗑️</button>
                         </small>
@@ -876,6 +895,37 @@ body.ouv-page .breadcrumb { display: none; }
         return d.innerHTML;
     }
 
+    var TICK = { enviado: ['✓', 'Enviada'], entregue: ['✓✓', 'Entregue'], lido: ['✓✓', 'Visualizada'] };
+    function tickHtml(m) {
+        var r = m.direcao === 'out' ? TICK[m.status_entrega] : null;
+        if (!r) return '';
+        return ' <span class="wpp-tick' + (m.status_entrega === 'lido' ? ' lido' : '') + '" title="' + r[1] + '">' + r[0] + '</span>';
+    }
+    function aplicarTick(it) {
+        var div = thread && thread.querySelector('.msg-out[data-id="' + it.id + '"]');
+        var r = TICK[it.status];
+        if (!div || !r) return;
+        var rodape = div.querySelector('small') || div;
+        var tick = div.querySelector('.wpp-tick');
+        if (!tick) {
+            tick = document.createElement('span');
+            var btn = rodape.querySelector('.ouv-msg-excluir');
+            if (btn) rodape.insertBefore(tick, btn); else rodape.appendChild(tick);
+        }
+        tick.className = 'wpp-tick' + (it.status === 'lido' ? ' lido' : '');
+        tick.textContent = r[0];
+        tick.title = r[1];
+    }
+    function atualizarTicks() {
+        if (document.hidden || !telefone) return;
+        fetch('?ajax=status&telefone=' + encodeURIComponent(telefone))
+            .then(function (r) { return r.json(); })
+            .then(function (d) { (d.mensagens || []).forEach(aplicarTick); })
+            .catch(function () {});
+    }
+    setTimeout(atualizarTicks, 500);
+    setInterval(atualizarTicks, 4000);
+
     function renderMsg(m) {
         var div = document.createElement('div');
         div.className = 'msg ' + (m.direcao === 'in' ? 'msg-in' : 'msg-out') + (m.apagada_em ? ' msg-apagada' : '');
@@ -885,7 +935,7 @@ body.ouv-page .breadcrumb { display: none; }
         else if (parseInt(m.enviado_por_ia, 10)) rodape += ' · 🤖 IA';
         var todos = m.pode_apagar ? '1' : '0';
         div.innerHTML = (m.apagada_em ? '<div>🚫 Você apagou esta mensagem</div>' : '')
-            + escapeHtml(m.mensagem).replace(/\n/g, '<br>') + (m.midia_html || '') + '<small>' + escapeHtml(rodape)
+            + escapeHtml(m.mensagem).replace(/\n/g, '<br>') + (m.midia_html || '') + '<small>' + escapeHtml(rodape) + tickHtml(m)
             + ' <button type="button" class="ouv-msg-excluir" data-id="' + parseInt(m.id, 10) + '" data-todos="' + todos + '" title="'
             + (todos === '1' ? 'Apagar pra todos' : 'Excluir do sistema') + '" aria-label="Excluir mensagem">🗑️</button></small>';
         return div;

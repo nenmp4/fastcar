@@ -605,6 +605,10 @@ function ouvidoriaRegistrarEnviada(string $tel, string $texto, bool $porIa, ?int
         $st->execute([$waId]);
         $id = (int)$st->fetchColumn();
     }
+    // ✓ enviada (10/12/2026) — entregue/visualizada chegam pelo MESSAGES_UPDATE.
+    if ($id && $waId) {
+        getDB()->prepare("UPDATE whatsapp_mensagens SET status_entrega = 'enviado' WHERE id = ? AND COALESCE(status_entrega,'') = ''")->execute([$id]);
+    }
     return (int)$id;
 }
 
