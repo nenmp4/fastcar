@@ -141,7 +141,7 @@ function enviarMensagemManualOuvidoria(string $telefone, string $texto, int $usu
     if ($dup = inboxEnvioDuplicado($tel, $texto, $usuarioId)) return $dup;
     $u = buscarUsuario($usuarioId);
     $nome = trim((string)($u['nome'] ?? ''));
-    $assinado = $nome !== '' ? "*{$nome} (Ouvidoria):*\n{$texto}" : $texto;
+    $assinado = ouvidoriaAssinatura() . "\n{$texto}";
     if (!evolutionEnviarTexto($tel, $assinado, evolutionCredenciaisOuvidoria())) {
         return ['ok' => false, 'erro' => 'Falha ao enviar pela instância da ouvidoria.' . whatsappDetalheUltimoErro()];
     }
@@ -227,7 +227,7 @@ function enviarAnexoManualOuvidoria(string $telefone, string $conteudoBase64, st
     $legenda = trim($legenda);
     $u = buscarUsuario($usuarioId);
     $nomeUsuario = trim((string)($u['nome'] ?? ''));
-    $assinatura = $nomeUsuario !== '' ? "*{$nomeUsuario} (Ouvidoria):*" : '';
+    $assinatura = ouvidoriaAssinatura();
     $dataUri = 'data:' . $mime . ';base64,' . base64_encode($bytes);
     $cred = evolutionCredenciaisOuvidoria();
     $ok = $ehImagem

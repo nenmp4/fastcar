@@ -44,6 +44,14 @@ const OUVIDORIA_ASSUNTOS = [
     'outro'     => '💬 Outro assunto',
 ];
 
+/** 10/12/2026 ("nome que manda mensagem tem ser padrão... sempre Vitória /
+ *  tanto IA"): toda mensagem da Ouvidoria (resposta automática e caixa) sai
+ *  assinada com o mesmo nome, nunca o nome de quem está logado. */
+if (!defined('OUVIDORIA_NOME_ATENDENTE')) define('OUVIDORIA_NOME_ATENDENTE', 'Vitória');
+function ouvidoriaAssinatura(): string {
+    return '*' . OUVIDORIA_NOME_ATENDENTE . ' (Ouvidoria):*';
+}
+
 function ouvidoriaDentroHorario(?int $ts = null): bool {
     $ts ??= time();
     if ((int)date('N', $ts) > 5) return false;
@@ -952,7 +960,7 @@ function processarMensagemOuvidoria(array $payload, ?array $instancia = null): a
         ouvidoriaSalvarConversa($telNorm, ['ultima_auto_assunto' => $chaveResposta, 'ultima_auto_em' => date('Y-m-d H:i:s')]);
         return ['ignored' => null, 'telefone' => $phone, 'texto' => $texto, 'tipo' => $tipoRegistro, 'ia_pausada' => false, 'instancia' => $instancia, 'assunto' => $assunto, 'respondeu' => false, 'motivo' => 'ja_respondido'];
     }
-    $enviou = evolutionEnviarTexto($telNorm, $resposta, evolutionCredenciaisOuvidoria());
+    $enviou = evolutionEnviarTexto($telNorm, ouvidoriaAssinatura() . "\n" . $resposta, evolutionCredenciaisOuvidoria());
     // 24/11/2026: a Evolution às vezes demora e o envio "falha" por tempo
     // esgotado mesmo a mensagem chegando — sem marcar, a próxima mensagem/evento
     // mandava a mesma resposta de novo. Tempo esgotado conta como enviada pro
