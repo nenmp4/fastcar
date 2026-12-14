@@ -293,6 +293,22 @@ function evolutionConsumirUltimoIdEnviado(): ?string {
 }
 
 /**
+ * Destino na Evolution (14/12/2026): contato "LID" fica salvo com o id interno
+ * do WhatsApp (14+ dígitos, nunca telefone real — telefone BR normalizado tem
+ * 12-13). Mandado como número comum, a Evolution monta …@s.whatsapp.net e
+ * responde 400 "exists:false". Pra LID manda o JID …@lid.
+ */
+function evolutionEhLid(string $phoneNorm): bool {
+    return strlen($phoneNorm) >= 14;
+}
+function _evolutionDestino(string $phoneNorm): string {
+    return evolutionEhLid($phoneNorm) ? $phoneNorm . '@lid' : $phoneNorm;
+}
+function _evolutionJid(string $phoneNorm): string {
+    return $phoneNorm . (evolutionEhLid($phoneNorm) ? '@lid' : '@s.whatsapp.net');
+}
+
+/**
  * Apaga pra todos uma mensagem que NÓS mandamos (09/11/2026) —
  * DELETE /chat/deleteMessageForEveryone/{instance} {id, remoteJid, fromMe}.
  * O WhatsApp só aceita dentro do prazo dele (~2 dias). Nunca confirmado
@@ -309,7 +325,7 @@ function evolutionApagarParaTodos(string $phone, string $waId, ?array $credencia
     curl_setopt_array($ch, [
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_CUSTOMREQUEST => 'DELETE',
-        CURLOPT_POSTFIELDS => json_encode(['id' => $waId, 'remoteJid' => $phoneNorm . '@s.whatsapp.net', 'fromMe' => true, 'participant' => '']),
+        CURLOPT_POSTFIELDS => json_encode(['id' => $waId, 'remoteJid' => _evolutionJid($phoneNorm), 'fromMe' => true, 'participant' => '']),
         CURLOPT_HTTPHEADER => _evolutionHeaders($apiKey),
         CURLOPT_TIMEOUT => 20,
     ] + _evolutionCurlSslOpts());
@@ -337,7 +353,7 @@ function evolutionAssinarPresenca(string $phone, ?array $credenciais = null): bo
     curl_setopt_array($ch, [
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_POST => true,
-        CURLOPT_POSTFIELDS => json_encode(['number' => $phoneNorm, 'presence' => 'paused', 'delay' => 1]),
+        CURLOPT_POSTFIELDS => json_encode(['number' => _evolutionDestino($phoneNorm), 'presence' => 'paused', 'delay' => 1]),
         CURLOPT_HTTPHEADER => _evolutionHeaders($apiKey),
         CURLOPT_TIMEOUT => 8,
     ] + _evolutionCurlSslOpts());
@@ -391,7 +407,7 @@ function evolutionEnviarTexto(string $phone, string $msg, ?array $override = nul
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_POST => true,
         CURLOPT_POSTFIELDS => json_encode([
-            'number' => $phoneNorm,
+            'number' => _evolutionDestino($phoneNorm),
             'text' => $msg,
         ]),
         CURLOPT_HTTPHEADER => _evolutionHeaders($apiKey),
@@ -470,7 +486,7 @@ function _evolutionEnviarMidia(string $phone, string $tipo, string $urlOuDataUri
 
     $corpo = _evolutionBase64DeDataUri($urlOuDataUri);
     $body = [
-        'number' => $phoneNorm,
+        'number' => _evolutionDestino($phoneNorm),
         'mediatype' => in_array($tipo, ['image', 'video', 'document'], true) ? $tipo : 'image',
         'media' => $corpo !== null ? $corpo['base64'] : $urlOuDataUri,
         'fileName' => $nomeArquivo,
@@ -547,7 +563,7 @@ function evolutionEnviarAudio(string $phone, string $audioDataUriOuUrl, ?array $
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_POST => true,
         CURLOPT_POSTFIELDS => json_encode([
-            'number' => $phoneNorm,
+            'number' => _evolutionDestino($phoneNorm),
             'audio' => $corpo !== null ? $corpo['base64'] : $audioDataUriOuUrl,
         ]),
         CURLOPT_HTTPHEADER => _evolutionHeaders($apiKey),
@@ -731,7 +747,7 @@ function evolutionBuscarContato(string $phone, ?array $credenciais = null): ?arr
         curl_setopt_array($chFoto, [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_POST => true,
-            CURLOPT_POSTFIELDS => json_encode(['number' => $phoneNorm]),
+            CURLOPT_POSTFIELDS => json_encode(['number' => _evolutionDestino($phoneNorm)]),
             CURLOPT_HTTPHEADER => $headers,
             CURLOPT_TIMEOUT => 10,
         ] + _evolutionCurlSslOpts());
@@ -740,7 +756,7 @@ function evolutionBuscarContato(string $phone, ?array $credenciais = null): ?arr
         curl_setopt_array($chContato, [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_POST => true,
-            CURLOPT_POSTFIELDS => json_encode(['where' => ['id' => "{$phoneNorm}@s.whatsapp.net"]]),
+            CURLOPT_POSTFIELDS => json_encode(['where' => ['id' => _evolutionJid($phoneNorm)]]),
             CURLOPT_HTTPHEADER => $headers,
             CURLOPT_TIMEOUT => 10,
         ] + _evolutionCurlSslOpts());
@@ -1013,7 +1029,7 @@ function evolutionBuscarMensagensConversa(string $telefone, ?array $override = n
         _evolutionSetUltimoErro('Sem URL/instância/API key configurados.');
         return null;
     }
-    $jid = preg_replace('/\D/', '', $telefone) . '@s.whatsapp.net';
+    $jid = _evolutionJid(preg_replace('/\D/', '', $telefone));
     $ch = curl_init("{$base}/chat/findMessages/" . rawurlencode($instance));
     curl_setopt_array($ch, [
         CURLOPT_RETURNTRANSFER => true,
