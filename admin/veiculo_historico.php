@@ -17,10 +17,47 @@ if (($_SESSION['admin_perfil'] ?? '') !== 'super_admin') {
 }
 
 $id = (int)($_GET['id'] ?? 0);
+
+// 14/12/2026 — "histórico de veículos aparecer carrossel de fotos, X pra
+// excluir e subir novas fotos". Mesmo catálogo de Frota → Fotos/vídeos
+// (veiculo_midias_revenda) — é o que a IA de vendas manda pro comprador.
+// Responde JSON (o histórico abre em modal, admin/_vh_fotos_js.php).
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    header('Content-Type: application/json; charset=utf-8');
+    $resp = function (array $r) { echo json_encode($r, JSON_UNESCAPED_UNICODE); exit; };
+    if (!validateCSRF($_POST['csrf_token'] ?? '')) $resp(['ok' => false, 'erro' => 'Sessão expirada, recarregue a página.']);
+    $idsCarro = $id ? veiculoIdsMesmoCarro($id) : [];
+    if (!$idsCarro) $resp(['ok' => false, 'erro' => 'Veículo não encontrado.']);
+    $acao = (string)($_POST['acao'] ?? '');
+    $quem = (string)($_SESSION['admin_nome'] ?? '');
+    if ($acao === 'excluir_foto') {
+        $midiaId = (int)($_POST['midia_id'] ?? 0);
+        $st = getDB()->prepare("SELECT oportunidade_id FROM veiculo_midias_revenda WHERE id = ?");
+        $st->execute([$midiaId]);
+        $dono = (int)$st->fetchColumn();
+        if (!$dono || !in_array($dono, $idsCarro, true)) $resp(['ok' => false, 'erro' => 'Foto não encontrada neste veículo.']);
+        excluirMidiaRevenda($midiaId);
+        auditoriaRegistrar('veiculo_foto_excluida', (int)($_SESSION['admin_id'] ?? 0) ?: null, $quem, 'oportunidade', $dono, "Foto #{$midiaId} excluída pelo histórico do veículo.");
+        $resp(['ok' => true, 'msg' => 'Foto excluída.']);
+    }
+    if ($acao === 'subir_fotos') {
+        $r = salvarMidiasRevendaEmLote($id, $_FILES['midias'] ?? [], '');
+        if ($r['ok_count'] > 0) {
+            auditoriaRegistrar('veiculo_foto_adicionada', (int)($_SESSION['admin_id'] ?? 0) ?: null, $quem, 'oportunidade', $id, $r['ok_count'] . ' foto(s)/vídeo(s) adicionada(s) pelo histórico do veículo.');
+        }
+        $resp(['ok' => $r['ok_count'] > 0, 'msg' => $r['ok_count'] . ' de ' . $r['total'] . ' arquivo(s) adicionado(s).', 'erro' => implode(' · ', $r['erros'])]);
+    }
+    $resp(['ok' => false, 'erro' => 'Ação inválida.']);
+}
+
 $h = $id ? veiculoHistorico($id) : ['veiculo' => null, 'cadastros' => [], 'eventos' => [], 'pagamentos' => [], 'resumo' => null];
 $v = $h['veiculo'];
 $voltar = (string)($_SERVER['HTTP_REFERER'] ?? '');
 if (!preg_match('#^https?://[^/]+/admin/#', $voltar)) $voltar = paginaInicialPorPerfil($_SESSION['admin_perfil'] ?? '');
+$fotosCarro = [];
+foreach ($id ? veiculoIdsMesmoCarro($id) : [] as $oid) {
+    foreach (listarMidiasRevenda((int)$oid) as $m) $fotosCarro[] = $m;
+}
 $cadastrosCompra = array_values(array_filter($h['cadastros'], fn($c) => $c['etapa'] === 'fechado'));
 $vhEstilo = function () { ?>
 <style>
@@ -36,9 +73,21 @@ $vhEstilo = function () { ?>
 .vh-pag { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; background:var(--fundo); border-radius:var(--raio-sm); padding:10px 12px; margin-top:8px; }
 .vh-pag small, .vh-pag-vazio { display:block; color:var(--texto-fraco); font-size:12px; }
 .vh-lanc { margin:6px 0 10px; padding-left:18px; }
+.vh-fotos { display:flex; gap:10px; overflow-x:auto; scroll-snap-type:x mandatory; padding:4px 2px 8px; -webkit-overflow-scrolling:touch; }
+.vh-foto { position:relative; flex:0 0 160px; height:120px; scroll-snap-align:start; border-radius:var(--raio-sm); overflow:hidden; background:var(--fundo); }
+.vh-foto img, .vh-foto video { width:100%; height:100%; object-fit:cover; display:block; }
+.vh-foto a { display:block; height:100%; }
+.vh-foto form { position:absolute; top:4px; right:4px; margin:0; }
+.vh-foto .vh-foto-x { margin:0; width:44px; height:44px; min-width:44px; padding:0; border-radius:50%; background:rgba(0,0,0,.6); color:#fff; border:none; box-shadow:none; font-size:18px; line-height:44px; cursor:pointer; }
+.vh-foto .vh-foto-x:hover { background:var(--vermelho, #dc2626); }
+.vh-foto-tag { position:absolute; left:6px; bottom:6px; background:rgba(0,0,0,.6); color:#fff; font-size:12px; padding:2px 6px; border-radius:6px; }
+.vh-fotos-topo { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; }
+.vh-fotos-topo label.vh-fotos-add { margin:0; cursor:pointer; min-height:44px; display:inline-flex; align-items:center; padding:0 16px; border-radius:var(--raio-sm); background:linear-gradient(135deg, var(--azul) 0%, var(--azul-escuro) 100%); color:#fff; font-weight:600; font-size:14px; }
+.vh-fotos-msg { font-size:13px; margin:6px 0 0; }
+.vh-fotos-msg:empty { display:none; }
 </style>
 <?php };
-$vhMiolo = function () use ($v, $h, $cadastrosCompra) { ?>
+$vhMiolo = function () use ($v, $h, $cadastrosCompra, $fotosCarro, $id) { ?>
 <?php if (!$v && !$h['cadastros']): ?>
     <div class="card"><h2>⚙️ Histórico do veículo</h2><p>Veículo não encontrado.</p></div>
 <?php else: ?>
@@ -57,6 +106,31 @@ $vhMiolo = function () use ($v, $h, $cadastrosCompra) { ?>
             — o histórico abaixo junta todos.
             <?php if (count($cadastrosCompra) > 1): ?><br>⚠️ Tem <strong>mais de uma compra fechada</strong> pra mesma placa/chassi: se não foi o carro voltando pra Fastcar, é cadastro duplicado — peça pro super admin mesclar no 🚘 Estoque.<?php endif; ?>
         </div>
+    <?php endif; ?>
+</div>
+
+<div class="card vh-fotos-card" data-url="/admin/veiculo_historico.php?id=<?= (int)$id ?>" data-csrf="<?= e(generateCSRF()) ?>">
+    <div class="vh-fotos-topo">
+        <h3 style="margin:0">📸 Fotos do veículo (<?= count($fotosCarro) ?>)</h3>
+        <label class="vh-fotos-add">➕ Subir fotos<input type="file" class="vh-fotos-input" accept="image/*,video/*" multiple hidden></label>
+    </div>
+    <p class="vh-fotos-msg"></p>
+    <?php if (!$fotosCarro): ?>
+        <p style="color:var(--texto-fraco);margin:8px 0 0">Nenhuma foto ainda. Clique em ➕ Subir fotos (pode escolher várias de uma vez).</p>
+    <?php else: ?>
+    <div class="vh-fotos">
+        <?php foreach ($fotosCarro as $m): $src = '/admin/ver_midia_revenda.php?id=' . (int)$m['id']; ?>
+        <div class="vh-foto">
+            <?php if (($m['tipo'] ?? '') === 'video'): ?><video src="<?= e($src) ?>" preload="metadata" controls></video>
+            <?php else: ?><a href="<?= e($src) ?>" target="_blank" rel="noopener"><img src="<?= e($src) ?>" loading="lazy" alt="Foto do veículo"></a><?php endif; ?>
+            <?php if (!empty($m['destaque'])): ?><span class="vh-foto-tag">⭐ capa</span><?php endif; ?>
+            <form class="vh-foto-excluir" onsubmit="return confirmarAcao(this, 'Excluir esta foto do veículo? Ela some também do catálogo de vendas.')">
+                <input type="hidden" name="midia_id" value="<?= (int)$m['id'] ?>">
+                <button type="submit" class="vh-foto-x" title="Excluir foto" aria-label="Excluir foto">✕</button>
+            </form>
+        </div>
+        <?php endforeach; ?>
+    </div>
     <?php endif; ?>
 </div>
 
@@ -164,6 +238,7 @@ if (!empty($_GET['parcial'])) { $vhEstilo(); $vhMiolo(); exit; }
 <?php include __DIR__ . '/_scroll_restore.php'; ?>
 <?php include __DIR__ . '/_acao_popup.php'; ?>
 <?php include __DIR__ . '/_confirm_dialog.php'; ?>
+<?php include __DIR__ . '/_vh_fotos_js.php'; ?>
 <?php include __DIR__ . '/_zapi_status.php'; ?>
 </body>
 </html>

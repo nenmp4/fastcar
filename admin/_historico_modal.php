@@ -36,3 +36,4 @@ if (($_SESSION['admin_perfil'] ?? '') !== 'super_admin') return;
     });
 })();
 </script>
+<?php include __DIR__ . '/_vh_fotos_js.php'; ?>
