@@ -183,10 +183,13 @@ function catalogoLinkPublicoUrl(int $vendedorId): string {
     return $base . '/public/catalogo.php?v=' . $vendedorId . '&t=' . catalogoLinkPublicoToken($vendedorId);
 }
 
-/** 1ª foto de capa de um veículo pro link público: revenda, senão vistoria. */
+/**
+ * 1ª foto de capa de um veículo pro link público — SÓ do catálogo de revenda
+ * (14/12/2026, fotos da vistoria vazavam pro link público; só foto aprovada
+ * pro catálogo aparece pro cliente).
+ */
 function veiculoCapaPublica(int $oportunidadeId): ?array {
     foreach (listarMidiasRevenda($oportunidadeId) as $m) if ($m['tipo'] === 'foto') return $m;
-    foreach (listarMidiasVistoriaVeiculo($oportunidadeId) as $m) if ($m['tipo'] === 'foto') return $m;
     return null;
 }
 

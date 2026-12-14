@@ -101,7 +101,7 @@ footer { text-align:center; font-size:12px; color:#666; padding:20px; border-top
         <a class="card" href="<?= e($linkVeic) ?>">
             <div class="foto">
                 <?php if ($capa): ?>
-                    <img src="<?= e('/public/veiculo_foto.php?o=' . $oid . '&v=' . $vid . '&t=' . $tok . '&m=' . (int)$capa['id'] . (!empty($capa['_vistoria']) ? '&s=av' : '')) ?>" alt="<?= e($titulo) ?>" loading="lazy">
+                    <img src="<?= e('/public/veiculo_foto.php?o=' . $oid . '&v=' . $vid . '&t=' . $tok . '&m=' . (int)$capa['id']) ?>" alt="<?= e($titulo) ?>" loading="lazy">
                 <?php else: ?>
                     <?= $icone[$v['tipo_veiculo'] ?? ''] ?? '🚗' ?>
                 <?php endif; ?>

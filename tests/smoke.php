@@ -80,6 +80,17 @@ guard(
     'Chamada direta à API Gemini fora do helper (use geminiCall()/geminiCallChat())'
 );
 
+// Bug 14/12/2026: foto da vistoria vazava pro link público do veículo
+// (public/veiculo.php/catalogo.php/veiculo_foto.php). Páginas públicas só
+// podem usar o catálogo de revenda (veiculo_midias_revenda).
+$vazaVistoria = [];
+foreach (glob($root . '/public/*.php') as $f) {
+    if (preg_match('/listarMidiasVistoriaVeiculo|veiculo_avaliacao_fotos/', (string)file_get_contents($f))) $vazaVistoria[] = 'public/' . basename($f);
+}
+if (preg_match('/function veiculoCapaPublica\([^{]*\{[^}]*Vistoria/s', (string)file_get_contents($root . '/includes/vendas.php'))) $vazaVistoria[] = 'includes/vendas.php::veiculoCapaPublica()';
+if ($vazaVistoria) falha('[foto-vistoria-em-link-publico] foto de vistoria exposta no link público — em: ' . implode(', ', $vazaVistoria));
+else ok('[foto-vistoria-em-link-publico] limpo');
+
 // Mesma lógica pro fallback OpenAI (includes/openai.php) — introduzido
 // junto com o fallback duplo Gemini→GPT.
 guard(
