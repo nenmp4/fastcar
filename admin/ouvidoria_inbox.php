@@ -195,6 +195,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 header('Location: /admin/ouvidoria_tickets.php?' . ($r['ok'] ? 'ok=' . rawurlencode($sucesso) : 'erro=' . rawurlencode($erro)));
                 exit;
             }
+        } elseif ($acao === 'ticket_vincular_veiculo') {
+            $r = ouvidoriaTicketVincularVeiculo((int)($_POST['ticket_id'] ?? 0), (int)($_POST['oportunidade_id'] ?? 0), (int)$_SESSION['admin_id']);
+            if ($r['ok']) {
+                $sucesso = $r['msg'];
+                auditoriaRegistrar('ouvidoria_ticket_veiculo', (int)$_SESSION['admin_id'], (string)$_SESSION['admin_nome'], 'ouvidoria_ticket', (int)$r['ticket']['id'], $r['msg']);
+            } else {
+                $erro = $r['erro'];
+            }
+            $telefoneAtivo = $telPost ?: $telefoneAtivo;
         } elseif ($acao === 'ticket_status') {
             $res = ouvidoriaTicketMudarStatus((int)($_POST['ticket_id'] ?? 0), (string)($_POST['status'] ?? ''), (int)$_SESSION['admin_id'], (string)($_POST['resolucao'] ?? ''));
             if ($res['ok']) {
@@ -461,6 +470,10 @@ body.ouv-page .breadcrumb { display: none; }
 .ouv-ticket-resolver input { margin:0; min-width:220px; }
 .ouv-ticket-resolver button { margin:0; width:auto; padding:6px 12px; font-size:12.5px; }
 .ouv-comquem { width:100%; font-size:12.5px; overflow-wrap:anywhere; }
+.ouv-veic-det { display:block; }
+.ouv-busca-veic-box { display:block; max-width:640px; }
+.ouv-busca-veic-box input { width:100%; min-width:0; margin:4px 0; }
+.ouv-busca-veic-res .ouv-res-item button { white-space:nowrap; }
 .ouv-ticket-hist { color:var(--texto-fraco); }
 .ouv-acoes { display:flex; gap:8px; flex-wrap:wrap; align-items:center; font-size:12.5px; }
 .ouv-acoes form { margin:0; display:flex; gap:6px; align-items:center; }
@@ -759,7 +772,27 @@ body.ouv-page .breadcrumb { display: none; }
                                 <button type="submit">Enviar</button>
                             </form>
                         </details>
-                        <div class="ouv-comquem"><?= ouvidoriaComQuemHtml(ouvidoriaComQuemDoTicket($t)) ?>
+                        <?php $cqT = ouvidoriaComQuemDoTicket($t); ?>
+                        <div class="ouv-comquem"><?= ouvidoriaComQuemHtml($cqT) ?>
+                            <?php if ($cqT && ($cqT['com'] === 'nao_achado' || !empty($cqT['ligado_mao']))): ?>
+                            <details class="ouv-veic-det"<?= $cqT['com'] === 'nao_achado' ? ' open' : '' ?>>
+                                <summary class="btn-texto"><?= !empty($cqT['ligado_mao']) ? '🔗 trocar veículo' : '🔗 de qual veículo é essa placa?' ?></summary>
+                                <div class="ouv-busca-veic-box" data-ticket="<?= (int)$t['id'] ?>">
+                                    <input type="search" class="ouv-busca-veic" placeholder="Nome do comprador, CPF, telefone, modelo ou placa..." autocomplete="off">
+                                    <div class="ouv-busca-veic-res"></div>
+                                    <?php if (!empty($cqT['ligado_mao'])): ?>
+                                    <form method="post" onsubmit="return confirmarAcao(this, 'Desfazer o vínculo deste ticket com o veículo?')">
+                                        <?= csrfField() ?>
+                                        <input type="hidden" name="acao" value="ticket_vincular_veiculo">
+                                        <input type="hidden" name="ticket_id" value="<?= (int)$t['id'] ?>">
+                                        <input type="hidden" name="telefone" value="<?= e($telefoneAtivo) ?>">
+                                        <input type="hidden" name="oportunidade_id" value="0">
+                                        <button type="submit" class="btn-texto perigo">desfazer vínculo</button>
+                                    </form>
+                                    <?php endif; ?>
+                                </div>
+                            </details>
+                            <?php endif; ?>
                             <details style="display:inline-block">
                                 <summary class="btn-texto">✏️ placa/data</summary>
                                 <form method="post" class="ouv-ticket-resolver">
@@ -870,6 +903,43 @@ body.ouv-page .breadcrumb { display: none; }
             }, 300);
         });
     }
+
+    // Placa da mensagem → veículo do sistema (14/12/2026).
+    document.querySelectorAll('.ouv-busca-veic').forEach(function (inp) {
+        var box = inp.closest('.ouv-busca-veic-box');
+        var res = box.querySelector('.ouv-busca-veic-res');
+        var tv = null;
+        inp.addEventListener('input', function () {
+            clearTimeout(tv);
+            var q = inp.value.trim();
+            if (q.length < 3) { res.innerHTML = ''; return; }
+            tv = setTimeout(function () {
+                fetch('?ajax=buscar_negocio&q=' + encodeURIComponent(q))
+                    .then(function (r) { return r.json(); })
+                    .then(function (d) {
+                        res.innerHTML = '';
+                        var vistos = {};
+                        var itens = (d.itens || []).filter(function (it) {
+                            if (!it.oportunidade_id || vistos[it.oportunidade_id]) return false;
+                            vistos[it.oportunidade_id] = 1; return true;
+                        });
+                        if (!itens.length) { res.innerHTML = '<small>Nenhum veículo encontrado.</small>'; return; }
+                        itens.forEach(function (it) {
+                            var div = document.createElement('div');
+                            div.className = 'ouv-res-item';
+                            var veic = [it.marca, it.modelo].filter(Boolean).join(' ') || 'veículo';
+                            div.innerHTML = '<span>🚗 ' + escapeHtml(veic) + ' #' + it.oportunidade_id + ' · ' + (it.placa ? escapeHtml(it.placa) : '<em>sem placa</em>') +
+                                ' — ' + (it.tipo === 'venda' ? '🛒 ' : '') + escapeHtml(it.nome || '—') + ' · ' + escapeHtml(it.etapa_label || '') + '</span>' +
+                                '<form method="post"><input type="hidden" name="csrf_token" value="' + escapeHtml(csrf.value) + '">' +
+                                '<input type="hidden" name="acao" value="ticket_vincular_veiculo"><input type="hidden" name="telefone" value="' + escapeHtml(telefone) + '">' +
+                                '<input type="hidden" name="ticket_id" value="' + box.dataset.ticket + '"><input type="hidden" name="oportunidade_id" value="' + it.oportunidade_id + '">' +
+                                '<button type="submit">Ligar</button></form>';
+                            res.appendChild(div);
+                        });
+                    }).catch(function () { res.innerHTML = '<small>Erro ao buscar.</small>'; });
+            }, 300);
+        });
+    });
 
     var btnSug = document.getElementById('ouv-sugerir');
     if (btnSug) {

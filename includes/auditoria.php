@@ -279,6 +279,7 @@ function auditoriaRotuloEvento(string $evento): string {
         'ouvidoria_ticket_reaberto' => '↩️ Ouvidoria: protocolo reaberto (mesmo assunto)',
         'ouvidoria_ticket_urgente' => '🚨 Ouvidoria: ticket urgente',
         'ouvidoria_ticket_placa' => '🚗 Ouvidoria: placa/data do ticket',
+        'ouvidoria_ticket_veiculo' => '🔗 Ouvidoria: placa ligada a veículo',
         'ouvidoria_mensagem_enviada' => '💬 Ouvidoria: resposta da equipe',
         'ouvidoria_mensagem_excluida' => '🗑️ Ouvidoria: mensagem excluída',
         'cobranca_enviada' => '💬 Cobrança enviada (WhatsApp da ouvidoria)',

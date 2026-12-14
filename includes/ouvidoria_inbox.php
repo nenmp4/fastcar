@@ -275,7 +275,7 @@ function ouvidoriaBuscarNegocios(string $termo, int $limite = 10): array {
     $likeDig = $dig !== '' && strlen($dig) >= 3 ? '%' . $dig . '%' : '___nada___';
     $placa = '%' . strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $termo)) . '%';
     $st = $db->prepare("
-        SELECT 'venda' AS tipo, v.id, v.comprador_nome AS nome, v.comprador_telefone AS telefone, v.etapa, v.tipo_contrato,
+        SELECT 'venda' AS tipo, v.id, v.oportunidade_id, v.comprador_nome AS nome, v.comprador_telefone AS telefone, v.etapa, v.tipo_contrato,
                o.veiculo_marca AS marca, o.veiculo_modelo AS modelo, o.veiculo_placa AS placa
         FROM vendas v LEFT JOIN oportunidades o ON o.id = v.oportunidade_id
         WHERE v.comprador_nome LIKE ? OR v.comprador_telefone LIKE ? OR REPLACE(REPLACE(COALESCE(v.comprador_cpf,''),'.',''),'-','') LIKE ?
@@ -285,7 +285,7 @@ function ouvidoriaBuscarNegocios(string $termo, int $limite = 10): array {
     $st->execute([$like, $likeDig, $likeDig, $placa, $limite]);
     $res = $st->fetchAll();
     $st = $db->prepare("
-        SELECT 'compra' AS tipo, o.id, c.nome, c.telefone, o.etapa, '' AS tipo_contrato,
+        SELECT 'compra' AS tipo, o.id, o.id AS oportunidade_id, c.nome, c.telefone, o.etapa, '' AS tipo_contrato,
                o.veiculo_marca AS marca, o.veiculo_modelo AS modelo, o.veiculo_placa AS placa
         FROM oportunidades o JOIN clientes c ON c.id = o.cliente_id
         WHERE c.nome LIKE ? OR c.telefone LIKE ? OR REPLACE(REPLACE(COALESCE(c.cpf,''),'.',''),'-','') LIKE ?
@@ -559,9 +559,55 @@ function ouvidoriaNotificarJean(int $ticketId, string $nota, int $usuarioId): ar
 /** "Com quem está o carro" do ticket, pronto pra tela (null = sem placa ou placa não achada). */
 function ouvidoriaComQuemDoTicket(array $t): ?array {
     $placa = ouvidoriaPlacaDoTicket($t);
+    $data = !empty($t['data_ref']) ? (string)$t['data_ref'] : null;
+    $vinc = (int)($t['veiculo_oportunidade_id'] ?? 0);
+    if ($vinc > 0) {
+        $r = ouvidoriaComQuemEstaCarro($placa, $data, $vinc);
+        if ($r) {
+            $r['ligado_mao'] = true;
+            $r['placa_msg'] = $placa;
+            if ($r['placa'] === '') $r['placa'] = $placa;
+            return $r;
+        }
+    }
     if ($placa === '') return null;
-    $r = ouvidoriaComQuemEstaCarro($placa, !empty($t['data_ref']) ? (string)$t['data_ref'] : null);
+    $r = ouvidoriaComQuemEstaCarro($placa, $data);
     return $r ?: ['com' => 'nao_achado', 'placa' => $placa, 'data_ref' => $t['data_ref'] ?? null];
+}
+
+/**
+ * 14/12/2026, "vincular placa da mensagem direto para condutor" — a placa lida
+ * da mensagem não bate com nenhum cadastro (veículo sem placa, placa digitada
+ * diferente). Liga o ticket a um veículo do sistema escolhido pela equipe; daí
+ * o "com quem está o carro" sai desse veículo. Se o veículo está SEM placa,
+ * grava a da mensagem nele (com histórico); placa diferente nunca é trocada.
+ * $oportunidadeId = 0 desfaz o vínculo.
+ */
+function ouvidoriaTicketVincularVeiculo(int $ticketId, int $oportunidadeId, int $usuarioId): array {
+    $t = ouvidoriaBuscarTicket($ticketId);
+    if (!$t) return ['ok' => false, 'erro' => 'Ticket não encontrado.'];
+    $db = getDB();
+    if ($oportunidadeId <= 0) {
+        $db->prepare("UPDATE ouvidoria_tickets SET veiculo_oportunidade_id = NULL, updated_at = datetime('now','localtime') WHERE id = ?")->execute([$ticketId]);
+        return ['ok' => true, 'ticket' => ouvidoriaBuscarTicket($ticketId), 'msg' => "Vínculo do veículo desfeito no ticket {$t['protocolo']}."];
+    }
+    $st = $db->prepare("SELECT id, etapa, veiculo_placa, veiculo_marca, veiculo_modelo FROM oportunidades WHERE id = ?");
+    $st->execute([$oportunidadeId]);
+    $o = $st->fetch();
+    if (!$o) return ['ok' => false, 'erro' => 'Veículo não encontrado.'];
+    $db->prepare("UPDATE ouvidoria_tickets SET veiculo_oportunidade_id = ?, updated_at = datetime('now','localtime') WHERE id = ?")->execute([$oportunidadeId, $ticketId]);
+    $placaMsg = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string)$t['placa']));
+    $gravou = false;
+    if ($placaMsg !== '' && trim((string)$o['veiculo_placa']) === '' && preg_match('/^[A-Z]{3}\d[A-Z0-9]\d{2}$/', $placaMsg)) {
+        $db->prepare("UPDATE oportunidades SET veiculo_placa = ?, updated_at = datetime('now','localtime') WHERE id = ? AND COALESCE(veiculo_placa,'') = ''")
+           ->execute([$placaMsg, $oportunidadeId]);
+        $db->prepare("INSERT INTO oportunidade_historico (oportunidade_id, etapa_anterior, etapa_nova, responsavel_id, observacao) VALUES (?, ?, ?, ?, ?)")
+           ->execute([$oportunidadeId, $o['etapa'], $o['etapa'], $usuarioId ?: null, "Placa {$placaMsg} gravada pela Ouvidoria (ticket {$t['protocolo']})."]);
+        $gravou = true;
+    }
+    $veic = trim($o['veiculo_marca'] . ' ' . $o['veiculo_modelo']);
+    return ['ok' => true, 'ticket' => ouvidoriaBuscarTicket($ticketId), 'placa_gravada' => $gravou,
+            'msg' => "Ticket {$t['protocolo']} ligado ao veículo #{$oportunidadeId} {$veic}." . ($gravou ? " Placa {$placaMsg} gravada no cadastro." : '')];
 }
 
 function ouvidoriaComQuemHtml(?array $r): string {
@@ -569,6 +615,11 @@ function ouvidoriaComQuemHtml(?array $r): string {
     $quando = !empty($r['data_ref']) ? 'em ' . date('d/m/Y', strtotime($r['data_ref'])) : 'hoje';
     if ($r['com'] === 'nao_achado') return '🚗 Placa <strong>' . e($r['placa']) . '</strong> não encontrada em nenhum veículo do sistema.';
     $cab = '🚗 <strong>' . e($r['placa']) . '</strong> ' . e($r['veiculo']) . ' — ' . $quando . ' estava com: ';
+    if (!empty($r['ligado_mao'])) {
+        $pm = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string)$r['placa_msg']));
+        $pc = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string)$r['placa']));
+        $cab = '🔗 ' . $cab . ($pm !== '' && $pm !== $pc ? '<span style="color:var(--laranja)">(placa da mensagem ' . e($pm) . ' ≠ cadastro)</span> ' : '');
+    }
     if ($r['com'] === 'comprador') {
         $tipo = $r['tipo_contrato'] === 'locacao' ? 'locação' : ($r['tipo_contrato'] === 'posse' ? 'transferência de posse' : 'venda');
         $dados = array_filter([

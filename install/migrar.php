@@ -2569,7 +2569,7 @@ try {
     ");
     $db->exec("CREATE INDEX IF NOT EXISTS idx_ouv_tickets_tel ON ouvidoria_tickets(telefone, status)");
     $db->exec("CREATE INDEX IF NOT EXISTS idx_ouv_tickets_status ON ouvidoria_tickets(status, aberto_em)");
-    foreach (["urgente INTEGER NOT NULL DEFAULT 0", "placa TEXT NOT NULL DEFAULT ''", "data_ref DATE", "saudacao_enviada_em DATETIME"] as $colDef) {
+    foreach (["urgente INTEGER NOT NULL DEFAULT 0", "placa TEXT NOT NULL DEFAULT ''", "data_ref DATE", "saudacao_enviada_em DATETIME", "veiculo_oportunidade_id INTEGER"] as $colDef) {
         try { $db->exec("ALTER TABLE ouvidoria_tickets ADD COLUMN {$colDef}"); } catch (Throwable $e) { /* já existe */ }
     }
     // 21/11/2026 — protocolo já mandado antes desta coluna existir: marca, pra nunca repetir.

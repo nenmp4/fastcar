@@ -515,17 +515,18 @@ function ouvidoriaExtrairData(string $texto): ?string {
  * cancelada/devolvida (venda_historico). Sem venda cobrindo a data → com a
  * Fastcar. Nunca chuta: placa que não bate com veículo nenhum → null.
  */
-function ouvidoriaComQuemEstaCarro(string $placa, ?string $data = null): ?array {
+function ouvidoriaComQuemEstaCarro(string $placa, ?string $data = null, ?int $oportunidadeId = null): ?array {
     $placa = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $placa));
-    if (strlen($placa) < 7) return null;
+    if (!$oportunidadeId && strlen($placa) < 7) return null;
     $db = getDB();
     $st = $db->prepare("SELECT o.id, o.veiculo_marca, o.veiculo_modelo, o.veiculo_ano, o.veiculo_placa, o.data_entrega_posse, o.data_compra,
             c.nome AS vendedor_nome, c.telefone AS vendedor_telefone,
             (SELECT MIN(ct.assinado_em) FROM contratos ct WHERE ct.oportunidade_id = o.id AND ct.tipo = 'compra' AND ct.status = 'assinado') AS compra_assinada_em
         FROM oportunidades o LEFT JOIN clientes c ON c.id = o.cliente_id
-        WHERE REPLACE(REPLACE(UPPER(COALESCE(o.veiculo_placa,'')),'-',''),' ','') = ?
+        WHERE " . ($oportunidadeId ? "o.id = ?" : "REPLACE(REPLACE(UPPER(COALESCE(o.veiculo_placa,'')),'-',''),' ','') = ?") . "
         ORDER BY (o.etapa = 'fechado') DESC, o.id DESC LIMIT 1");
-    $st->execute([$placa]);
+    // Veículo ligado à mão (14/12/2026): placa da mensagem não bate com o cadastro.
+    $st->execute([$oportunidadeId ?: $placa]);
     $o = $st->fetch();
     if (!$o) return null;
     $ref = $data ?: date('Y-m-d');
