@@ -924,9 +924,18 @@ function badgeConexaoEvolution(bool $configurado, string $canal): string {
     $st = evolutionStatusCache(false, $canal)['estado'] ?? 'erro';
     return match ($st) {
         'conectado' => '<span class="badge badge-ok">🟢 Conectada — recebendo e enviando mensagens</span>',
-        'desconectado' => '<span class="badge badge-atraso">🔴 Desconectada — abra o Evolution Manager e leia o QR Code</span>',
+        'desconectado' => '<span class="badge badge-atraso">🔴 Desconectada — clique em 📲 Conectar por QR code</span>',
         default => '<span class="badge badge-aviso">🟡 Não consegui verificar agora — use "Testar conexão"</span>',
     };
+}
+// Botão de QR code dentro do card de cada instância (mesmo componente .qr-bloco do card geral).
+function blocoQrEvolution(string $canal, bool $configurado): string {
+    if (!$configurado) return '<p><small>📲 Depois de salvar URL, instância e API key, aparece aqui o botão pra conectar por QR code.</small></p>';
+    return '<div class="qr-bloco" data-canal="' . e($canal) . '"><div class="qr-linha">'
+        . '<button type="button" class="qr-btn">📲 Conectar por QR code</button>'
+        . '<button type="button" class="btn-secundario qr-status-btn">🔄 Ver status</button></div>'
+        . '<p class="qr-msg"></p><div class="qr-area" hidden><img class="qr-img" alt="QR code do WhatsApp" hidden>'
+        . '<p class="qr-codigo" hidden></p></div></div>';
 }
 ?>
 <main>
@@ -1231,67 +1240,73 @@ foreach (['principal' => ['📥 Compra (principal)', evolutionCredenciais()], 'v
 <div class="card" id="card-qr-whatsapp">
     <h2>📲 Conectar WhatsApp (QR code)</h2>
     <p><small>Caiu a conexão? Escolha o número, clique em <strong>Mostrar QR code</strong> e escaneie no celular:
-       WhatsApp → <em>Dispositivos conectados</em> → <em>Conectar um dispositivo</em>. A tela confirma sozinha quando conectar.</small></p>
-    <div class="qr-linha">
-        <select id="qr-canal" aria-label="Número do WhatsApp">
-            <?php foreach ($qrCanais as $k => $rot): ?><option value="<?= e($k) ?>"><?= e($rot) ?></option><?php endforeach; ?>
-        </select>
-        <button type="button" id="qr-status-btn" class="btn-secundario">🔄 Ver status</button>
-        <button type="button" id="qr-btn">📲 Mostrar QR code</button>
-    </div>
-    <p id="qr-msg" class="qr-msg"></p>
-    <div id="qr-area" class="qr-area" hidden>
-        <img id="qr-img" alt="QR code do WhatsApp" hidden>
-        <p id="qr-codigo" class="qr-codigo" hidden></p>
+       WhatsApp → <em>Dispositivos conectados</em> → <em>Conectar um dispositivo</em>. A tela confirma sozinha quando conectar.
+       Cada card de instância Evolution abaixo também tem o próprio botão.</small></p>
+    <div class="qr-bloco">
+        <div class="qr-linha">
+            <select class="qr-canal" aria-label="Número do WhatsApp">
+                <?php foreach ($qrCanais as $k => $rot): ?><option value="<?= e($k) ?>"><?= e($rot) ?></option><?php endforeach; ?>
+            </select>
+            <button type="button" class="btn-secundario qr-status-btn">🔄 Ver status</button>
+            <button type="button" class="qr-btn">📲 Mostrar QR code</button>
+        </div>
+        <p class="qr-msg"></p>
+        <div class="qr-area" hidden><img class="qr-img" alt="QR code do WhatsApp" hidden><p class="qr-codigo" hidden></p></div>
     </div>
 </div>
+<?php endif; ?>
 <style>
+.qr-bloco { margin:10px 0 14px; }
 .qr-linha { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
 .qr-linha select { flex:1 1 220px; max-width:100%; }
 .qr-linha button { margin-top:0; min-height:44px; }
 .qr-msg { margin:10px 0 0; }
+.qr-msg:empty { display:none; }
 .qr-area { margin-top:12px; text-align:center; }
 .qr-area img { width:100%; max-width:280px; height:auto; border:1px solid var(--borda); border-radius:var(--raio); background:#fff; padding:8px; }
 .qr-codigo { font-size:22px; font-weight:700; letter-spacing:3px; }
 </style>
 <script>
-(function () {
+// Componente único de QR code: serve o card geral (com seletor) e o bloco de cada instância (data-canal).
+document.addEventListener('DOMContentLoaded', function () {
     var csrf = <?= json_encode(generateCSRF()) ?>;
-    var sel = document.getElementById('qr-canal'), msg = document.getElementById('qr-msg'),
-        area = document.getElementById('qr-area'), img = document.getElementById('qr-img'),
-        cod = document.getElementById('qr-codigo'), btn = document.getElementById('qr-btn'),
-        stBtn = document.getElementById('qr-status-btn'), timer = null, tentativas = 0;
-    function post(acao) {
-        var fd = new FormData(); fd.append('csrf_token', csrf); fd.append('acao', acao); fd.append('canal', sel.value);
-        return fetch('/admin/evolution_qr.php', { method: 'POST', body: fd, credentials: 'same-origin' }).then(function (r) { return r.json(); });
-    }
-    function parar() { if (timer) { clearInterval(timer); timer = null; } }
-    function conectado() { parar(); area.hidden = true; msg.textContent = '✅ WhatsApp conectado.'; }
-    function status(silencioso) {
-        return post('status').then(function (d) {
-            if (d.conectado) { conectado(); return; }
-            if (!silencioso) msg.textContent = d.ok ? ('⚪ ' + (d.estado || 'desconectado')) : ('❌ ' + (d.erro || 'Erro ao consultar.'));
-        }).catch(function (e) { console.error(e); if (!silencioso) msg.textContent = '❌ Não deu pra consultar o status.'; });
-    }
-    stBtn.addEventListener('click', function () { msg.textContent = '⏳ Consultando...'; status(false); });
-    sel.addEventListener('change', function () { parar(); area.hidden = true; msg.textContent = ''; });
-    btn.addEventListener('click', function () {
-        parar(); btn.disabled = true; msg.textContent = '⏳ Gerando QR code...';
-        post('qrcode').then(function (d) {
-            btn.disabled = false;
-            if (d.conectado) { conectado(); return; }
-            if (!d.ok) { msg.textContent = '❌ ' + (d.erro || 'Não deu pra gerar o QR code.'); return; }
-            area.hidden = false;
-            img.hidden = !d.qr; if (d.qr) img.src = d.qr;
-            cod.hidden = !d.codigo; cod.textContent = d.codigo ? ('Código: ' + d.codigo) : '';
-            msg.textContent = '📱 Escaneie agora. O QR vence em ~40s — se vencer, clique de novo.';
-            tentativas = 0;
-            timer = setInterval(function () { if (++tentativas > 45) { parar(); msg.textContent = 'QR expirou — clique em Mostrar QR code de novo.'; return; } status(true); }, 4000);
-        }).catch(function (e) { console.error(e); btn.disabled = false; msg.textContent = '❌ Erro ao gerar o QR code.'; });
+    document.querySelectorAll('.qr-bloco').forEach(function (b) {
+        var sel = b.querySelector('.qr-canal'), msg = b.querySelector('.qr-msg'), area = b.querySelector('.qr-area'),
+            img = b.querySelector('.qr-img'), cod = b.querySelector('.qr-codigo'), btn = b.querySelector('.qr-btn'),
+            stBtn = b.querySelector('.qr-status-btn'), timer = null, tentativas = 0;
+        if (!btn) return;
+        function canal() { return sel ? sel.value : b.dataset.canal; }
+        function post(acao) {
+            var fd = new FormData(); fd.append('csrf_token', csrf); fd.append('acao', acao); fd.append('canal', canal());
+            return fetch('/admin/evolution_qr.php', { method: 'POST', body: fd, credentials: 'same-origin' }).then(function (r) { return r.json(); });
+        }
+        function parar() { if (timer) { clearInterval(timer); timer = null; } }
+        function conectado() { parar(); area.hidden = true; msg.textContent = '✅ WhatsApp conectado.'; }
+        function status(silencioso) {
+            return post('status').then(function (d) {
+                if (d.conectado) { conectado(); return; }
+                if (!silencioso) msg.textContent = d.ok ? ('⚪ ' + (d.estado || 'desconectado')) : ('❌ ' + (d.erro || 'Erro ao consultar.'));
+            }).catch(function (e) { console.error(e); if (!silencioso) msg.textContent = '❌ Não deu pra consultar o status.'; });
+        }
+        if (stBtn) stBtn.addEventListener('click', function () { msg.textContent = '⏳ Consultando...'; status(false); });
+        if (sel) sel.addEventListener('change', function () { parar(); area.hidden = true; msg.textContent = ''; });
+        btn.addEventListener('click', function () {
+            parar(); btn.disabled = true; msg.textContent = '⏳ Gerando QR code...';
+            post('qrcode').then(function (d) {
+                btn.disabled = false;
+                if (d.conectado) { conectado(); return; }
+                if (!d.ok) { msg.textContent = '❌ ' + (d.erro || 'Não deu pra gerar o QR code.'); return; }
+                area.hidden = false;
+                img.hidden = !d.qr; if (d.qr) img.src = d.qr;
+                cod.hidden = !d.codigo; cod.textContent = d.codigo ? ('Código: ' + d.codigo) : '';
+                msg.textContent = '📱 Escaneie agora: WhatsApp → Dispositivos conectados → Conectar um dispositivo. O QR vence em ~40s — se vencer, clique de novo.';
+                tentativas = 0;
+                timer = setInterval(function () { if (++tentativas > 45) { parar(); msg.textContent = 'QR expirou — clique em Conectar por QR code de novo.'; return; } status(true); }, 4000);
+            }).catch(function (e) { console.error(e); btn.disabled = false; msg.textContent = '❌ Erro ao gerar o QR code.'; });
+        });
     });
-})();
+});
 </script>
-<?php endif; ?>
 
 <div class="card">
     <h2>🟣 Evolution API (self-hosted) — Canal principal</h2>
@@ -1308,6 +1323,7 @@ foreach (['principal' => ['📥 Compra (principal)', evolutionCredenciais()], 'v
         Conexão da instância (compra):
 <?= badgeConexaoEvolution($configuradoEvolution, 'principal') ?>
     </p>
+<?= blocoQrEvolution('principal', $configuradoEvolution) ?>
 
     <form method="post" autocomplete="off">
         <?= csrfField() ?>
@@ -1460,6 +1476,7 @@ foreach (['principal' => ['📥 Compra (principal)', evolutionCredenciais()], 'v
             <br><small>Preencha e salve a "URL base" no card da instância principal primeiro.</small>
         <?php endif; ?>
     </p>
+<?= blocoQrEvolution('vendas', $configuradoEvolutionVendas) ?>
 
     <form method="post" autocomplete="off">
         <?= csrfField() ?>
@@ -1501,6 +1518,7 @@ foreach (['principal' => ['📥 Compra (principal)', evolutionCredenciais()], 'v
             <br><small>Preencha e salve a "URL base" no card da instância principal primeiro.</small>
         <?php endif; ?>
     </p>
+<?= blocoQrEvolution('ouvidoria', $configuradoEvolutionOuvidoria) ?>
     <form method="post" autocomplete="off">
         <?= csrfField() ?>
         <input type="hidden" name="acao" value="salvar_evolution_ouvidoria">
@@ -1534,6 +1552,7 @@ foreach (['principal' => ['📥 Compra (principal)', evolutionCredenciais()], 'v
             <br><small>Preencha e salve a "URL base" no card da instância principal primeiro.</small>
         <?php endif; ?>
     </p>
+<?= blocoQrEvolution('financeiro', $configuradoEvolutionFinanceiro) ?>
 
     <form method="post" autocomplete="off">
         <?= csrfField() ?>
