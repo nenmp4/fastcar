@@ -647,6 +647,8 @@ function clausulasContratoCompra(int $prazoMeses = 24): array {
  * contratos). Quadro-Resumo calculado em promissoriaQuadro()
  * (includes/promissoria.php). $c: ver montarCamposContratoVenda().
  */
+const PROMISSORIA_OBS_ENTRADA_PARCELADA = 'A entrada foi parcelada nas datas indicadas acima e só se considera quitada com o pagamento integral de todas as partes. O não pagamento de qualquer parte da entrada na data prevista caracteriza descumprimento contratual (quebra do contrato): a FASTCAR notificará o LOCATÁRIO (cláusula 16ª) e, não havendo regularização em até 10 (dez) dias, poderá declarar a resolução do contrato e promover a busca e retirada do veículo nos termos das cláusulas 18ª, 19ª e 19-A, independentemente do prazo de 60 (sessenta) dias previsto para as parcelas, sem prejuízo da prestação de contas da cláusula 22ª.';
+
 function gerarPdfContratoVenda(array $c): string {
     $p = $c['_prom'] ?? [];
     $q = promissoriaQuadro($c);
@@ -709,6 +711,11 @@ function gerarPdfContratoVenda(array $c): string {
             $formaParte = ($parte['forma'] ?? 'pix') === 'especie' ? 'em espécie' : 'PIX';
             _pdfLinhaResumo($pdf, "  · Entrada, parte " . ($i + 1) . " ({$formaParte})", _fmtMoeda($parte['valor']) . " — {$dataParte}");
         }
+    }
+    // 16/12/2026, "quando há parcelamento da entrada gerar uma observação: a
+    // não quitação da entrada pode gerar quebra contratual e buscar veículo".
+    if (count($partesEntrada) > 1) {
+        _pdfLinhaResumo($pdf, 'OBSERVAÇÃO — ENTRADA PARCELADA', PROMISSORIA_OBS_ENTRADA_PARCELADA);
     }
     if (!empty($c['bem_troca_recebido'])) {
         $descBem = $c['bem_troca_nome'] ?: 'bem não identificado';
