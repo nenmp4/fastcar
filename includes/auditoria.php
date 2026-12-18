@@ -331,6 +331,8 @@ function auditoriaRotuloEvento(string $evento): string {
         'comissao_aprovada' => '🤝 Comissão aprovada (baixa)',
         'lancamento_cancelado' => '🚫 Lançamento financeiro cancelado',
         'veiculo_devolvido' => '🔙 Veículo devolvido (voltou pra Fastcar)',
+        'veiculo_manutencao' => '🔧 Veículo mandado pra manutenção (saiu do estoque)',
+        'veiculo_manutencao_concluida' => '✅ Manutenção concluída (voltou pro estoque)',
         'veiculo_busca_apreensao' => '🚨 Busca e apreensão registrada',
         'veiculo_busca_apreensao_desfeita' => '↩️ Busca e apreensão desfeita',
         'carro_reserva_liberado' => '🔑 Carro reserva liberado',

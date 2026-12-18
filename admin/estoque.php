@@ -126,7 +126,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['acao'] ?? '') === 'enviar_
 
 // 24/10/2026, "ocultar todos carros no estoque que vieram migrados do
 // ZapSign — já foram vendidos". Só super_admin; nunca apaga nada, reversível.
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['acao'] ?? '', ['ocultar_migrados', 'ocultar_um', 'mostrar_um', 'mesclar_duplicados', 'uso_empresa'], true)) {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['acao'] ?? '', ['ocultar_migrados', 'ocultar_um', 'mostrar_um', 'mesclar_duplicados', 'uso_empresa', 'manutencao'], true)) {
     try {
         if (!validateCSRF($_POST['csrf_token'] ?? '')) throw new RuntimeException('Sessão expirada, recarregue a página.');
         if ($_SESSION['admin_perfil'] !== 'super_admin') throw new RuntimeException('Só o super admin oculta carros do estoque.');
@@ -148,12 +148,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['acao'] ?? '', ['oc
             $db->prepare("INSERT INTO oportunidade_historico (oportunidade_id, etapa_anterior, etapa_nova, responsavel_id, observacao) VALUES (?, 'fechado', 'fechado', ?, ?)")
                ->execute([$opUso, (int)$_SESSION['admin_id'], 'Veículo tirado do estoque: ' . clean($motivoUso) . '.']);
             $sucesso = 'Veículo saiu do estoque — marcado como uso da empresa. Fica em "Ver ocultos" se precisar voltar.';
+        } elseif ($acaoOc === 'manutencao') {
+            // 18/12/2026, "adcione botão de manutenção no carro para tirar do
+            // estoque" — mesmo mecanismo do uso da empresa (sai da vitrine,
+            // do link público e da IA de vendas; continua na Frota).
+            $opMan = (int)$_POST['oportunidade_id'];
+            $obsMan = trim((string)($_POST['obs_manutencao'] ?? ''));
+            $motivoMan = 'Em manutenção' . ($obsMan !== '' ? ' — ' . $obsMan : '');
+            if (ocultarVeiculosEstoque([$opMan], $motivoMan) < 1) throw new RuntimeException('Veículo não encontrado no estoque.');
+            $db->prepare("INSERT INTO oportunidade_historico (oportunidade_id, etapa_anterior, etapa_nova, responsavel_id, observacao) VALUES (?, 'fechado', 'fechado', ?, ?)")
+               ->execute([$opMan, (int)$_SESSION['admin_id'], 'Veículo tirado do estoque: ' . clean($motivoMan) . '.']);
+            auditoriaRegistrar('veiculo_manutencao', (int)$_SESSION['admin_id'], (string)$_SESSION['admin_nome'], 'oportunidade', $opMan, clean($motivoMan));
+            $sucesso = 'Veículo saiu do estoque — em manutenção. Quando ficar pronto, volte ele em "Ver ocultos".';
         } elseif ($acaoOc === 'ocultar_um') {
             ocultarVeiculosEstoque([(int)$_POST['oportunidade_id']], 'Ocultado manualmente — já vendido');
             $sucesso = 'Carro ocultado do estoque.';
         } else {
-            ocultarVeiculosEstoque([(int)$_POST['oportunidade_id']], '', false);
-            $sucesso = 'Carro voltou pro estoque.';
+            $opVolta = (int)$_POST['oportunidade_id'];
+            $stmtMot = $db->prepare("SELECT COALESCE(oculto_estoque_motivo, '') FROM oportunidades WHERE id = ?");
+            $stmtMot->execute([$opVolta]);
+            $motivoAntes = (string)$stmtMot->fetchColumn();
+            ocultarVeiculosEstoque([$opVolta], '', false);
+            if (str_starts_with($motivoAntes, 'Em manutenção')) {
+                $db->prepare("INSERT INTO oportunidade_historico (oportunidade_id, etapa_anterior, etapa_nova, responsavel_id, observacao) VALUES (?, 'fechado', 'fechado', ?, ?)")
+                   ->execute([$opVolta, (int)$_SESSION['admin_id'], 'Manutenção concluída — veículo voltou pro estoque.']);
+                auditoriaRegistrar('veiculo_manutencao_concluida', (int)$_SESSION['admin_id'], (string)$_SESSION['admin_nome'], 'oportunidade', $opVolta, 'Voltou pro estoque');
+                $sucesso = 'Manutenção concluída — carro voltou pro estoque.';
+            } else {
+                $sucesso = 'Carro voltou pro estoque.';
+            }
         }
     } catch (Throwable $e) {
         $erro = $e->getMessage();
@@ -239,6 +262,7 @@ if ($verOcultos) {
     $ocultosLista = $db->query("SELECT id, veiculo_marca, veiculo_modelo, veiculo_ano, veiculo_placa, oculto_estoque_motivo, updated_at FROM oportunidades WHERE etapa = 'fechado' AND oculto_estoque = 1 ORDER BY updated_at DESC")->fetchAll();
 }
 $totalOcultos = $souSuperEstoque ? (int)$db->query("SELECT COUNT(*) FROM oportunidades WHERE etapa = 'fechado' AND oculto_estoque = 1")->fetchColumn() : 0;
+$totalManutencao = $souSuperEstoque ? (int)$db->query("SELECT COUNT(*) FROM oportunidades WHERE etapa = 'fechado' AND oculto_estoque = 1 AND oculto_estoque_motivo LIKE 'Em manuten%'")->fetchColumn() : 0;
 $busca = trim((string)($_GET['q'] ?? ''));
 $tipoFiltro = in_array($_GET['tipo'] ?? '', ['carro', 'moto', 'caminhao', 'outro'], true) ? $_GET['tipo'] : '';
 
@@ -456,6 +480,7 @@ function vmLerCrlv() {
         </form>
     <?php endif; ?>
     <a class="btn" href="/admin/estoque.php<?= $verOcultos ? '' : '?ocultos=1' ?>"><?= $verOcultos ? '← Voltar pro estoque' : '👁️ Ver ocultos (' . $totalOcultos . ')' ?></a>
+    <?php if (!$verOcultos && $totalManutencao > 0): ?><a class="btn" href="/admin/estoque.php?ocultos=1">🔧 Em manutenção (<?= $totalManutencao ?>)</a><?php endif; ?>
 </div>
 <?php endif; ?>
 <?php if ($verOcultos): ?>
@@ -468,10 +493,11 @@ function vmLerCrlv() {
         <?php foreach ($ocultosLista as $oc): ?>
             <tr>
                 <td><?= e(trim($oc['veiculo_marca'] . ' ' . $oc['veiculo_modelo'] . ' ' . $oc['veiculo_ano'])) ?: '—' ?><?= $oc['veiculo_placa'] ? '<br><small>' . e(strtoupper($oc['veiculo_placa'])) . '</small>' : '' ?></td>
-                <td><small><?= e($oc['oculto_estoque_motivo'] ?: '—') ?></small></td>
+                <td><small><?= str_starts_with((string)$oc['oculto_estoque_motivo'], 'Em manutenção') ? '🔧 ' : '' ?><?= e($oc['oculto_estoque_motivo'] ?: '—') ?></small><?php if (!empty($oc['updated_at'])): ?><br><small style="color:var(--texto-fraco)">desde <?= e(date('d/m/Y', strtotime($oc['updated_at']))) ?></small><?php endif; ?></td>
                 <td>
+                    <?php $emManut = str_starts_with((string)$oc['oculto_estoque_motivo'], 'Em manutenção'); ?>
                     <form method="post" style="margin:0"><?= csrfField() ?><input type="hidden" name="acao" value="mostrar_um"><input type="hidden" name="oportunidade_id" value="<?= (int)$oc['id'] ?>">
-                        <button type="submit" class="btn-texto">👁️ Mostrar de novo</button></form>
+                        <button type="submit" class="btn-texto"><?= $emManut ? '✅ Manutenção concluída — voltar pro estoque' : '👁️ Mostrar de novo' ?></button></form>
                 </td>
             </tr>
         <?php endforeach; ?>
@@ -607,6 +633,14 @@ function vmLerCrlv() {
             <?php endif; ?>
             <?php if ($souSuperEstoque): ?><a class="btn" style="margin-top:8px" href="/admin/veiculo_historico.php?id=<?= $id ?>">⚙️ Histórico do veículo</a><?php endif; ?>
             <?php if ($souSuperEstoque): ?>
+            <details style="margin-top:8px">
+                <summary style="cursor:pointer">🔧 Mandar pra manutenção (tira do estoque)</summary>
+                <form method="post" style="margin-top:6px" onsubmit="return confirmarAcao(this, 'Mandar este veículo pra manutenção? Ele sai da vitrine, do link público e da IA de vendas até você voltar ele em Ver ocultos.');">
+                    <?= csrfField() ?><input type="hidden" name="acao" value="manutencao"><input type="hidden" name="oportunidade_id" value="<?= $id ?>">
+                    <input type="text" name="obs_manutencao" maxlength="120" placeholder="O que vai fazer (opcional) — ex: funilaria, troca de embreagem">
+                    <button type="submit" class="perigo" style="width:100%">🔧 Confirmar manutenção</button>
+                </form>
+            </details>
             <details style="margin-top:8px">
                 <summary style="cursor:pointer">🏢 Tirar do estoque (uso da empresa)</summary>
                 <form method="post" style="margin-top:6px" onsubmit="return confirmarAcao(this, 'Tirar este veículo do estoque como uso da empresa? Ele sai da vitrine e da IA de vendas (dá pra voltar em Ver ocultos).');">
