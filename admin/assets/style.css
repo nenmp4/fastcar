@@ -151,6 +151,21 @@ a:hover { text-decoration: underline; }
 .tb-disponivel { margin-left: auto; flex-shrink: 0; }
 .tb-disponivel + .tb-conta { margin-left: 4px; }
 .tb-disponivel button { margin-top: 0; padding: 6px 10px; font-size: 12px; white-space: nowrap; }
+/* 18/12/2026 — notebook 1280px: o último menu ("Admin") ficava por baixo do
+   nome da conta. Em tela média a conta vira só 👤 (nome no title e no menu)
+   e os menus ficam mais justos; o hambúrguer continua a partir de 900px. */
+.tb-conta-topo { display: none; }
+@media (min-width: 901px) and (max-width: 1440px) {
+    .topbar .tb-conta-nome { display: none; }
+    .topbar .tb-drop .tb-conta-topo { display: block; padding: 8px 12px 6px; margin: 0 0 4px; font-size: 13px; font-weight: 600; color: var(--texto); border-bottom: 1px solid var(--borda); white-space: nowrap; }
+    .topbar-v2 summary { padding: 8px 9px; }
+    .topbar-v2 summary::after { margin-left: 4px; }
+}
+@media (min-width: 901px) and (max-width: 1180px) {
+    .topbar-v2 .topbar-wordmark, .topbar-v2 .tb-atalho-txt, .topbar-v2 .tb-disp-txt { display: none; }
+    .topbar-v2 summary { padding: 8px 7px; font-size: 13px; }
+    .topbar a.topbar-brand { margin-right: 4px; }
+}
 
 .breadcrumb {
     display: flex; flex-wrap: wrap; align-items: center; gap: 6px;

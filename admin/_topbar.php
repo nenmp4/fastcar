@@ -236,6 +236,7 @@ window.formatarValorBR = function (n) {
     <details class="tb-conta" data-nome="<?= e($tbNome) ?>">
         <summary title="<?= e($tbNome) ?>">👤 <span class="tb-conta-nome"><?= e($tbNome) ?></span></summary>
         <div class="tb-drop tb-drop-dir">
+            <span class="tb-conta-topo"><?= e($tbNome) ?></span>
             <a href="/admin/meu_perfil.php"<?= $tbAqui === 'meu_perfil.php' ? ' class="atual" aria-current="page"' : '' ?>>🙋 Meu perfil</a>
             <a href="/admin/ponto.php<?= $tbVeTudo ? '?usuario=' . (int)($_SESSION['admin_id'] ?? 0) . '#mes' : '' ?>"<?= $tbAqui === 'ponto.php' ? ' class="atual" aria-current="page"' : '' ?>>🕒 Meu ponto</a>
             <a href="/admin/logout.php" class="tb-sair">Sair</a>
