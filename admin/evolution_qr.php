@@ -35,6 +35,42 @@ if (!$cred[0] || !$cred[1] || !$cred[2]) {
     exit;
 }
 
+// 18/12/2026 — webhook da instância (receber mensagem depende dele, enviar não).
+$urlWebhook = 'https://' . ($_SERVER['HTTP_HOST'] ?? 'sistema.fastcar.solutions') . '/chatbot-whatsapp/webhook/whatsapp_evolution.php';
+if (($_POST['acao'] ?? '') === 'webhook_ver' || ($_POST['acao'] ?? '') === 'webhook_configurar') {
+    $configurou = null;
+    if ($_POST['acao'] === 'webhook_configurar') {
+        $configurou = evolutionWebhookConfigurar($cred, $urlWebhook);
+        auditoriaRegistrar('evolution_webhook', (int)($_SESSION['admin_id'] ?? 0) ?: null, (string)($_SESSION['admin_nome'] ?? ''), 'config', null,
+            "Configurou o webhook da instância ({$canal}): " . ($configurou['ok'] ? 'ok' : 'falhou — ' . $configurou['erro']));
+    }
+    $w = evolutionWebhookConsultar($cred);
+    $faltando = array_values(array_diff(EVOLUTION_WEBHOOK_EVENTOS, array_map(fn($e) => strtoupper(str_replace('.', '_', $e)), $w['eventos'])));
+    $urlCerta = $w['url'] !== '' && rtrim($w['url'], '/') === $urlWebhook;
+    $canalDb = ['principal' => null, 'vendas' => 'vendas', 'financeiro' => 'financeiro', 'ouvidoria' => 'ouvidoria'][$canal];
+    $ultima = '';
+    try {
+        $db = getDB();
+        if ($canal === 'ouvidoria') {
+            $ultima = (string)$db->query("SELECT MAX(created_at) FROM whatsapp_mensagens WHERE canal='ouvidoria' AND direcao='in'")->fetchColumn();
+        }
+    } catch (Throwable $e) {}
+    $recusada = (string)(getConfig('evolution_webhook_instancia_recusada') ?: '');
+    $recusadaTxt = '';
+    if ($recusada !== '' && str_contains($recusada, '|')) {
+        [$ts, $nome] = explode('|', $recusada, 2);
+        if ((int)$ts > time() - 7 * 86400) $recusadaTxt = 'Chegou webhook de uma instância com nome "' . $nome . '" (' . date('d/m H:i', (int)$ts) . ') que não bate com nenhum nome cadastrado aqui.';
+    }
+    echo json_encode([
+        'ok' => $w['ok'] && ($configurou === null || $configurou['ok']),
+        'erro' => $configurou && !$configurou['ok'] ? $configurou['erro'] : $w['erro'],
+        'url' => $w['url'], 'url_esperada' => $urlWebhook, 'url_certa' => $urlCerta,
+        'ativo' => $w['ativo'], 'by_events' => $w['by_events'], 'faltando' => $faltando,
+        'ultima_recebida' => $ultima, 'recusada' => $recusadaTxt, 'configurou' => $configurou !== null && $configurou['ok'],
+    ]);
+    exit;
+}
+
 if (($_POST['acao'] ?? '') === 'qrcode') {
     $r = evolutionObterQrCode($cred);
     auditoriaRegistrar('evolution_qrcode', (int)($_SESSION['admin_id'] ?? 0) ?: null, (string)($_SESSION['admin_nome'] ?? ''), 'config', null,

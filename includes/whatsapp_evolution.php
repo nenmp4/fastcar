@@ -198,26 +198,95 @@ function evolutionConfiguredOuvidoria(): bool {
  * já esperam ler de `$instancia`).
  */
 function evolutionIdentificarCanal(string $instanceName): array {
+    $instanceName = trim($instanceName);
     if ($instanceName === '') {
         return ['tipo' => 'desconhecida', 'usuario_id' => null, 'client_token' => null, 'canal' => 'evolution'];
     }
     [, $instPrincipal] = evolutionCredenciais();
-    if ($instPrincipal !== '' && $instanceName === $instPrincipal) {
+    if ($instPrincipal !== '' && _evolutionMesmaInstancia($instanceName, $instPrincipal)) {
         return ['tipo' => 'principal', 'usuario_id' => null, 'client_token' => null, 'canal' => 'evolution'];
     }
     [, $instVendas] = evolutionCredenciaisVendas();
-    if ($instVendas !== '' && $instanceName === $instVendas) {
+    if ($instVendas !== '' && _evolutionMesmaInstancia($instanceName, $instVendas)) {
         return ['tipo' => 'vendas', 'usuario_id' => null, 'client_token' => null, 'canal' => 'evolution'];
     }
     [, $instFinanceiro] = evolutionCredenciaisFinanceiro();
-    if ($instFinanceiro !== '' && $instanceName === $instFinanceiro) {
+    if ($instFinanceiro !== '' && _evolutionMesmaInstancia($instanceName, $instFinanceiro)) {
         return ['tipo' => 'financeiro', 'usuario_id' => null, 'client_token' => null, 'canal' => 'evolution'];
     }
     [, $instOuvidoria] = evolutionCredenciaisOuvidoria();
-    if ($instOuvidoria !== '' && $instanceName === $instOuvidoria) {
+    if ($instOuvidoria !== '' && _evolutionMesmaInstancia($instanceName, $instOuvidoria)) {
         return ['tipo' => 'ouvidoria', 'usuario_id' => null, 'client_token' => null, 'canal' => 'evolution'];
     }
     return ['tipo' => 'desconhecida', 'usuario_id' => null, 'client_token' => null, 'canal' => 'evolution'];
+}
+
+/** 18/12/2026 — nome da instância igual sem diferenciar maiúscula/espaço nas pontas
+ *  (nome digitado em Configurações com espaço ou caixa diferente rejeitava 100% do webhook). */
+function _evolutionMesmaInstancia(string $a, string $b): bool {
+    return mb_strtolower(trim($a)) === mb_strtolower(trim($b));
+}
+
+/**
+ * 18/12/2026, "mensagens da ouvidoria não chegam (enviar funciona)" — envio usa a API,
+ * recebimento depende do webhook cadastrado NA instância. Consulta o webhook atual
+ * (GET /webhook/find/{instance}). Retorna ['ok','url','ativo','eventos','by_events','erro'].
+ */
+function evolutionWebhookConsultar(array $cred): array {
+    [$base, $instance, $apiKey] = $cred;
+    $out = ['ok' => false, 'url' => '', 'ativo' => false, 'eventos' => [], 'by_events' => false, 'erro' => ''];
+    if (!$base || !$instance || !$apiKey) { $out['erro'] = 'URL/instância/API key não configurados.'; return $out; }
+    $ch = curl_init("{$base}/webhook/find/" . rawurlencode($instance));
+    curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HTTPHEADER => _evolutionHeaders($apiKey), CURLOPT_TIMEOUT => 15] + _evolutionCurlSslOpts());
+    $resp = curl_exec($ch);
+    $http = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $err = curl_error($ch);
+    curl_close($ch);
+    if ($resp === false) { $out['erro'] = "Falha de conexão: {$err}"; return $out; }
+    $j = json_decode((string)$resp, true);
+    if ($http !== 200) { $out['erro'] = _evolutionErroDeResposta($j, $http) . ' — ' . substr((string)$resp, 0, 300); return $out; }
+    $w = is_array($j) ? ($j['webhook'] ?? $j) : [];
+    if (isset($w['webhook']) && is_array($w['webhook'])) $w = $w['webhook'];
+    $out['ok'] = true;
+    $out['url'] = (string)($w['url'] ?? '');
+    $out['ativo'] = !empty($w['enabled']);
+    $out['eventos'] = array_values(array_filter(array_map('strval', (array)($w['events'] ?? []))));
+    $out['by_events'] = !empty($w['webhookByEvents'] ?? $w['byEvents'] ?? false);
+    return $out;
+}
+
+/** Eventos que o CRM usa: mensagem nova, ✓✓/lido e "digitando". */
+const EVOLUTION_WEBHOOK_EVENTOS = ['MESSAGES_UPSERT', 'MESSAGES_UPDATE', 'PRESENCE_UPDATE'];
+
+/**
+ * POST /webhook/set/{instance} — cadastra o webhook do CRM na instância (URL única,
+ * "por evento" desligado, base64 desligado). Formato v2 ({"webhook":{...}}); se a
+ * versão recusar, tenta o formato antigo (campos na raiz). Retorna ['ok','erro'].
+ */
+function evolutionWebhookConfigurar(array $cred, string $url): array {
+    [$base, $instance, $apiKey] = $cred;
+    if (!$base || !$instance || !$apiKey) return ['ok' => false, 'erro' => 'URL/instância/API key não configurados.'];
+    $corpos = [
+        ['webhook' => ['enabled' => true, 'url' => $url, 'byEvents' => false, 'base64' => false, 'events' => EVOLUTION_WEBHOOK_EVENTOS]],
+        ['enabled' => true, 'url' => $url, 'webhookByEvents' => false, 'webhookBase64' => false, 'events' => EVOLUTION_WEBHOOK_EVENTOS],
+    ];
+    $ultimoErro = '';
+    foreach ($corpos as $corpo) {
+        $ch = curl_init("{$base}/webhook/set/" . rawurlencode($instance));
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true, CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => json_encode($corpo, JSON_UNESCAPED_SLASHES),
+            CURLOPT_HTTPHEADER => _evolutionHeaders($apiKey), CURLOPT_TIMEOUT => 15,
+        ] + _evolutionCurlSslOpts());
+        $resp = curl_exec($ch);
+        $http = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err = curl_error($ch);
+        curl_close($ch);
+        if ($resp === false) return ['ok' => false, 'erro' => "Falha de conexão: {$err}"];
+        if ($http === 200 || $http === 201) return ['ok' => true, 'erro' => ''];
+        $ultimoErro = _evolutionErroDeResposta(json_decode((string)$resp, true), $http) . ' — ' . substr((string)$resp, 0, 300);
+    }
+    return ['ok' => false, 'erro' => $ultimoErro];
 }
 
 /**

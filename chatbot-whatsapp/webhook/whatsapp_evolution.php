@@ -74,6 +74,8 @@ $instanceNoPayload = (string)($body['instance'] ?? '');
 $instancia = evolutionIdentificarCanal($instanceNoPayload);
 if ($instancia['tipo'] === 'desconhecida') {
     log_webhook_evolution("Instância desconhecida/não configurada, rejeitando webhook: \"{$instanceNoPayload}\"");
+    // 18/12/2026 — guarda o último nome recusado pra mostrar em Configurações (diagnóstico).
+    try { setConfig('evolution_webhook_instancia_recusada', time() . '|' . mb_substr($instanceNoPayload, 0, 120)); } catch (Throwable $e) {}
     http_response_code(401);
     echo json_encode(['ok' => false, 'ignored' => 'unknown_instance']);
     exit;

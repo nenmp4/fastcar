@@ -935,7 +935,10 @@ function blocoQrEvolution(string $canal, bool $configurado): string {
         . '<button type="button" class="qr-btn">📲 Conectar por QR code</button>'
         . '<button type="button" class="btn-secundario qr-status-btn">🔄 Ver status</button></div>'
         . '<p class="qr-msg"></p><div class="qr-area" hidden><img class="qr-img" alt="QR code do WhatsApp" hidden>'
-        . '<p class="qr-codigo" hidden></p></div></div>';
+        . '<p class="qr-codigo" hidden></p></div>'
+        . '<div class="qr-linha wh-linha"><button type="button" class="btn-secundario wh-ver-btn">🔗 Ver webhook (receber mensagens)</button>'
+        . '<button type="button" class="btn-secundario wh-cfg-btn">⚙️ Configurar webhook</button></div>'
+        . '<div class="wh-msg"></div></div>';
 }
 ?>
 <main>
@@ -1257,6 +1260,8 @@ foreach (['principal' => ['📥 Compra (principal)', evolutionCredenciais()], 'v
 <?php endif; ?>
 <style>
 .qr-bloco { margin:10px 0 14px; }
+.wh-linha { margin-top:8px; }
+.wh-msg p { margin:4px 0; font-size:14px; overflow-wrap:break-word; }
 .qr-linha { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
 .qr-linha select { flex:1 1 220px; max-width:100%; }
 .qr-linha button { margin-top:0; min-height:44px; }
@@ -1289,6 +1294,29 @@ document.addEventListener('DOMContentLoaded', function () {
             }).catch(function (e) { console.error(e); if (!silencioso) msg.textContent = '❌ Não deu pra consultar o status.'; });
         }
         if (stBtn) stBtn.addEventListener('click', function () { msg.textContent = '⏳ Consultando...'; status(false); });
+        // 18/12/2026 — webhook da instância: receber depende dele (enviar não).
+        var whMsg = b.querySelector('.wh-msg'), whVer = b.querySelector('.wh-ver-btn'), whCfg = b.querySelector('.wh-cfg-btn');
+        function whLinha(ok, txt) { var p = document.createElement('p'); p.textContent = (ok ? '✅ ' : '⚠️ ') + txt; whMsg.appendChild(p); }
+        function whMostrar(d) {
+            whMsg.textContent = '';
+            if (!d.ok) { whLinha(false, d.erro || 'Não deu pra consultar o webhook.'); return; }
+            if (d.configurou) whLinha(true, 'Webhook configurado agora.');
+            whLinha(d.ativo, d.ativo ? 'Webhook ligado.' : 'Webhook DESLIGADO nessa instância — mensagens recebidas não chegam no sistema.');
+            whLinha(d.url_certa, d.url_certa ? 'Endereço certo.' : ('Endereço errado: "' + (d.url || 'vazio') + '" — o certo é ' + d.url_esperada));
+            whLinha(!d.by_events, d.by_events ? '"Webhook por eventos" está LIGADO — precisa ficar desligado.' : '"Webhook por eventos" desligado.');
+            whLinha(!d.faltando.length, d.faltando.length ? ('Faltam os eventos: ' + d.faltando.join(', ')) : 'Eventos certos (mensagens, status e digitando).');
+            if (d.ultima_recebida) whLinha(true, 'Última mensagem recebida aqui: ' + d.ultima_recebida);
+            if (d.recusada) whLinha(false, d.recusada + ' Confira o nome da instância salvo neste card.');
+            if (!d.ativo || !d.url_certa || d.by_events || d.faltando.length) whLinha(false, 'Clique em "⚙️ Configurar webhook" pra corrigir.');
+        }
+        function wh(acao) {
+            whMsg.textContent = '⏳ Consultando...';
+            post(acao).then(whMostrar).catch(function (e) { console.error(e); whMsg.textContent = '❌ Erro ao consultar o webhook.'; });
+        }
+        if (whVer) whVer.addEventListener('click', function () { wh('webhook_ver'); });
+        if (whCfg) whCfg.addEventListener('click', function () {
+            wh('webhook_configurar');
+        });
         if (sel) sel.addEventListener('change', function () { parar(); area.hidden = true; msg.textContent = ''; });
         btn.addEventListener('click', function () {
             parar(); btn.disabled = true; msg.textContent = '⏳ Gerando QR code...';
