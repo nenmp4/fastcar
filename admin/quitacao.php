@@ -104,6 +104,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $erro = 'Ação desconhecida.';
     }
     if ($erro === '' && $sucesso !== '') {
+        // Envio rápido feito direto da lista volta pra lista (mesmo filtro), não pro detalhe.
+        $voltar = (string)($_POST['voltar'] ?? '');
+        if (preg_match('#^/admin/quitacao\.php(\?[^\r\n]*)?$#', $voltar) && !str_contains($voltar, 'id=')) {
+            header('Location: ' . $voltar . (str_contains($voltar, '?') ? '&' : '?') . 'ok=' . urlencode($sucesso));
+            exit;
+        }
         header('Location: /admin/quitacao.php?id=' . $opId . '&ok=' . urlencode($sucesso));
         exit;
     }
@@ -185,6 +191,9 @@ $tbPai = $det ? ['Quitação', '/admin/quitacao.php'] : null;
 .qt-docs li { padding: 6px 0; border-bottom: 1px solid var(--borda); display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .qt-docs { list-style: none; padding: 0; margin: 0; }
 .qt-falta { color: var(--vermelho); }
+.qt-upload-rapido { margin: 6px 0 0; }
+.qt-upload-btn { display: inline-flex; align-items: center; min-height: 36px; padding: 6px 10px; font-size: 13px; cursor: pointer; position: relative; overflow: hidden; }
+.qt-upload-btn input[type=file] { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; font-size: 16px; }
 .qt-linha-risco td:first-child { border-left: 4px solid var(--vermelho); }
 </style>
 </head>
@@ -354,7 +363,19 @@ $tbPai = $det ? ['Quitação', '/admin/quitacao.php'] : null;
                 <td><?= (int)floor($r['dias'] / 30.44) ?> mês(es) com a Fastcar
                     <?php if ($r['prazo_ate']): ?><br><small>quitar até <?= date('d/m/Y', strtotime($r['prazo_ate'])) ?></small><?php endif; ?></td>
                 <td><small><?= $r['doc_contrato_fin'] ? '✅' : '<span class="qt-falta">❌</span>' ?> contrato<br>
-                    <?= $r['doc_procuracao'] ? '✅' : '<span class="qt-falta">❌</span>' ?> procuração</small></td>
+                    <?= $r['doc_procuracao'] ? '✅' : '<span class="qt-falta">❌</span>' ?> procuração</small>
+                    <?php if (!$r['doc_procuracao'] && $podeAgir): ?>
+                    <form method="post" enctype="multipart/form-data" class="qt-upload-rapido">
+                        <?= csrfField() ?>
+                        <input type="hidden" name="acao" value="anexar_documento">
+                        <input type="hidden" name="tipo" value="procuracao">
+                        <input type="hidden" name="oportunidade_id" value="<?= (int)$r['id'] ?>">
+                        <input type="hidden" name="voltar" value="<?= e($link([])) ?>">
+                        <label class="btn qt-upload-btn"><span>⬆️ Subir procuração</span>
+                            <input type="file" name="arquivo" accept="image/*,application/pdf" onchange="if(this.files.length){this.previousElementSibling.textContent='⏳ Enviando...';this.form.submit();}">
+                        </label>
+                    </form>
+                    <?php endif; ?></td>
                 <td><span class="badge <?= $classeSit[$r['situacao']] ?>"><?= e($r['situacao_rotulo']) ?></span></td>
                 <td><a class="btn" href="<?= e($link(['id' => $r['id']])) ?>">Abrir</a></td>
             </tr>
