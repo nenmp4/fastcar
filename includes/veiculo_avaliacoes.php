@@ -485,9 +485,20 @@ function listarAvaliacoesDoVeiculo(int $oportunidadeId): array {
     // outro" — o mesmo carro (mesma placa) às vezes tem 2 cadastros; o card
     // mostra também as vistorias do outro cadastro (outro_cadastro_id
     // preenchido nessas linhas), pra nunca parecer que o carro não foi vistoriado.
-    $stPl = $db->prepare("SELECT veiculo_placa FROM oportunidades WHERE id = ?");
+    // 18/12/2026, "quando clico em vistoria deveria mostrar lista de vistoria
+    // desse veiculo" — além da placa, casa também pelo chassi e pelo RENAVAM
+    // (cadastro com placa digitada diferente/vazia, mesmo carro), e a placa
+    // ignora qualquer sinal (ponto, barra), igual veiculoPlacaNormalizada().
+    $stPl = $db->prepare("SELECT veiculo_placa, veiculo_chassi, veiculo_renavam FROM oportunidades WHERE id = ?");
     $stPl->execute([$oportunidadeId]);
-    $placaNorm = veiculoPlacaNormalizada((string)$stPl->fetchColumn());
+    $ref = $stPl->fetch() ?: [];
+    $placaNorm   = veiculoPlacaNormalizada((string)($ref['veiculo_placa'] ?? ''));
+    $chassiNorm  = veiculoPlacaNormalizada((string)($ref['veiculo_chassi'] ?? ''));
+    $renavamNorm = preg_replace('/\D/', '', (string)($ref['veiculo_renavam'] ?? ''));
+    $placaBusca   = strlen($placaNorm) >= 6 ? $placaNorm : '';
+    $chassiBusca  = strlen($chassiNorm) >= 11 ? $chassiNorm : '';
+    $renavamBusca = strlen($renavamNorm) >= 9 ? $renavamNorm : '';
+    $norm = fn(string $col) => "UPPER(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE($col,''), '-', ''), ' ', ''), '.', ''), '/', ''), '_', ''))";
     $stmt = $db->prepare("
         SELECT va.*, u.nome AS avaliador_nome,
                CASE WHEN va.oportunidade_id != ? THEN va.oportunidade_id END AS outro_cadastro_id
@@ -495,11 +506,13 @@ function listarAvaliacoesDoVeiculo(int $oportunidadeId): array {
         JOIN oportunidades o ON o.id = va.oportunidade_id
         LEFT JOIN usuarios u ON u.id = va.avaliador_id
         WHERE va.oportunidade_id = ?
-           OR (? != '' AND UPPER(REPLACE(REPLACE(COALESCE(o.veiculo_placa,''), '-', ''), ' ', '')) = ?)
+           OR (? != '' AND " . $norm('o.veiculo_placa') . " = ?)
+           OR (? != '' AND " . $norm('o.veiculo_chassi') . " = ?)
+           OR (? != '' AND " . $norm('o.veiculo_renavam') . " = ?)
         ORDER BY va.created_at DESC, va.id DESC
     ");
-    $placaBusca = strlen($placaNorm) >= 6 ? $placaNorm : '';
-    $stmt->execute([$oportunidadeId, $oportunidadeId, $placaBusca, $placaBusca]);
+    $stmt->execute([$oportunidadeId, $oportunidadeId, $placaBusca, $placaBusca,
+                    $chassiBusca, $chassiBusca, $renavamBusca, $renavamBusca]);
     return $stmt->fetchAll();
 }
 
