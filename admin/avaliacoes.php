@@ -27,7 +27,8 @@ $vejoTudo = perfilVeTudo(); // super_admin/supervisor
 // (vistoriaAtivaPorPlaca(), também aplicada dentro de criarAvaliacao()).
 // Consultor com "também faz avaliação" (Usuários) cria a própria vistoria igual ao avaliador.
 $souAvaliador = souAvaliadorHabilitado();
-$podeCriarVistoria = $souAvaliador || $perfil === 'super_admin';
+// 18/12/2026, "adicione botão de vistoria para vendedores" — vendedor também cria (escolhe o avaliador; abre em "venda").
+$podeCriarVistoria = $souAvaliador || in_array($perfil, ['super_admin', 'vendedor'], true);
 
 if ($podeCriarVistoria && ($_GET['ajax'] ?? '') === 'buscar') {
     header('Content-Type: application/json; charset=utf-8');
@@ -179,7 +180,7 @@ function avStatusBadge(string $status): string {
         <label>Tipo de vistoria</label>
         <select name="tipo" id="nv-tipo">
             <option value="compra">🚗 Compra (veículo chegando na Fastcar)</option>
-            <option value="venda">🛒 Venda (entrega ao comprador)</option>
+            <option value="venda"<?= $perfil === 'vendedor' ? ' selected' : '' ?>>🛒 Venda (entrega ao comprador)</option>
         </select>
 
         <label>Selecione o veículo ou digite a placa</label>
@@ -214,6 +215,7 @@ function avStatusBadge(string $status): string {
         <button type="submit" id="nv-criar" disabled style="margin-top:14px">Criar vistoria</button>
     </form>
 </dialog>
+<?php if (!empty($_GET['nova'])): ?><script>document.addEventListener('DOMContentLoaded', function () { document.getElementById('modal-vistoria').showModal(); document.getElementById('nv-termo').focus(); });</script><?php endif; ?>
 <script>
 (function () {
     var termo = document.getElementById('nv-termo'), tipo = document.getElementById('nv-tipo');

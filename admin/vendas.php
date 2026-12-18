@@ -720,6 +720,7 @@ function moedaVenda(float $v): string { return 'R$ ' . number_format($v, 2, ',',
             <input type="month" name="mes" value="<?= e($mesVendidas ?: date('Y-m')) ?>" style="max-width:180px"></div>
         <button type="submit" class="btn" style="width:auto;margin:0">🔎 Buscar vendas</button>
     </form>
+    <?php if ($perfil !== 'supervisor'): ?><a href="/admin/avaliacoes.php?nova=1" class="btn" style="width:auto;margin:0">🔍 Nova vistoria</a><?php endif; ?>
     <button type="button" class="btn-primary" style="width:auto" onclick="document.getElementById('modal-tipo-contrato').showModal()">📄 Novo contrato</button>
 </div>
 
