@@ -24,6 +24,12 @@ function usuarioPodeAbrirDocumentoNegocio(?int $oportunidadeId, ?int $vendaId = 
     $me = (int)($_SESSION['admin_id'] ?? 0);
     if (!$me) return false;
     if (perfilVeTudo() || $perfil === 'financeiro') return true;
+    // 18/12/2026 — Departamento de quitação abre os documentos de COMPRA
+    // (contrato de financiamento, procuração, contrato de compra, CRLV) de
+    // qualquer veículo; Departamento de multas abre os de VENDA (CNH do
+    // comprador, indicação de condutor).
+    if ($perfil === 'quitacao' && $oportunidadeId) return true;
+    if ($perfil === 'multas' && $vendaId) return true;
 
     $db = getDB();
     if ($oportunidadeId) {

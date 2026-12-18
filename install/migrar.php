@@ -2762,3 +2762,67 @@ try {
 } catch (Throwable $e) {
     echo "❌ creditar fechamento ao dono do lead: {$e->getMessage()}\n";
 }
+
+// 18/12/2026 — perfis 'quitacao' e 'multas' (Departamentos de Quitação e de
+// Multas). Mesma técnica de reconstrução das migrações de perfil acima, só
+// que montando a tabela nova A PARTIR DO SQL ATUAL (sqlite_master): assim
+// toda coluna que entrou depois por ALTER TABLE (cpf, pode_avaliar,
+// faltou_em...) vem junto, na mesma ordem — copiar uma lista fixa perderia
+// dado. Conexão própria (lição da reconstrução de contratos: a conexão
+// compartilhada pode dar "database table is locked"). Idempotente.
+try {
+    $dbFresh = new PDO('sqlite:' . DB_PATH);
+    $dbFresh->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    $dbFresh->exec('PRAGMA busy_timeout=15000');
+    $sqlAtual = (string)$dbFresh->query("SELECT sql FROM sqlite_master WHERE type='table' AND name='usuarios'")->fetchColumn();
+    if ($sqlAtual && !str_contains($sqlAtual, "'quitacao'")) {
+        $sqlNovo = preg_replace("/'avaliador'\s*\)/", "'avaliador','quitacao','multas')", $sqlAtual, 1, $trocas);
+        $sqlNovo = preg_replace('/^CREATE TABLE\s+"?usuarios"?/i', 'CREATE TABLE usuarios_novo', (string)$sqlNovo, 1, $trocas2);
+        if ($trocas !== 1 || $trocas2 !== 1) throw new RuntimeException('CHECK de perfil em formato inesperado — nada alterado.');
+        $dbFresh->exec('BEGIN');
+        $dbFresh->exec($sqlNovo);
+        $dbFresh->exec('INSERT INTO usuarios_novo SELECT * FROM usuarios');
+        $dbFresh->exec('DROP TABLE usuarios');
+        $dbFresh->exec('ALTER TABLE usuarios_novo RENAME TO usuarios');
+        $dbFresh->exec('COMMIT');
+        echo "✅ usuarios.perfil: CHECK reconstruída pra aceitar 'quitacao'/'multas'\n";
+    } else {
+        echo "⏭️  usuarios.perfil (CHECK quitacao/multas): já existia\n";
+    }
+    $dbFresh = null;
+} catch (Throwable $e) {
+    try { if (isset($dbFresh) && $dbFresh) $dbFresh->exec('ROLLBACK'); } catch (Throwable $e2) { /* nada em aberto */ }
+    echo "❌ usuarios.perfil (CHECK quitacao/multas): {$e->getMessage()}\n";
+}
+
+// 18/12/2026 — Departamento de multas.
+try {
+    $db->exec("
+        CREATE TABLE IF NOT EXISTS multas (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            placa TEXT NOT NULL,
+            oportunidade_id INTEGER REFERENCES oportunidades(id),
+            venda_id INTEGER REFERENCES vendas(id),
+            data_infracao DATE,
+            auto_infracao TEXT DEFAULT '',
+            orgao TEXT DEFAULT '',
+            descricao TEXT DEFAULT '',
+            valor REAL,
+            prazo_indicacao DATE,
+            condutor_tipo TEXT DEFAULT '',
+            condutor_nome TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'aberta' CHECK (status IN ('aberta','indicada','paga','fastcar_paga','recurso','cancelada')),
+            observacao TEXT DEFAULT '',
+            criado_por INTEGER REFERENCES usuarios(id),
+            resolvida_em DATETIME,
+            created_at DATETIME DEFAULT (datetime('now','localtime')),
+            updated_at DATETIME DEFAULT (datetime('now','localtime'))
+        )
+    ");
+    $db->exec('CREATE INDEX IF NOT EXISTS idx_multas_status ON multas(status, prazo_indicacao)');
+    $db->exec('CREATE INDEX IF NOT EXISTS idx_multas_placa ON multas(placa)');
+    echo "✅ multas: tabela ok\n";
+} catch (Throwable $e) {
+    echo "❌ multas: {$e->getMessage()}\n";
+}
+

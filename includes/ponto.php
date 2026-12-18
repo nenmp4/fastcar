@@ -267,7 +267,7 @@ function pontoRelatorioPeriodo(string $de, string $ate): array {
 /** Excel do relatório: aba Resumo (1 linha por pessoa) e aba Dias (1 linha por pessoa/dia). */
 function pontoRelatorioExcel(array $rel): string {
     require_once __DIR__ . '/xlsx.php';
-    $rot = ['consultor' => 'Consultor', 'vendedor' => 'Vendedor', 'avaliador' => 'Avaliador', 'financeiro' => 'Financeiro', 'supervisor' => 'Supervisor'];
+    $rot = ['consultor' => 'Consultor', 'vendedor' => 'Vendedor', 'avaliador' => 'Avaliador', 'financeiro' => 'Financeiro', 'supervisor' => 'Supervisor', 'quitacao' => 'Quitação', 'multas' => 'Multas'];
     $per = date('d/m/Y', strtotime($rel['de'])) . ' a ' . date('d/m/Y', strtotime($rel['ate']));
     $res = [
         [['v' => 'Cartão de ponto — ' . $per, 's' => 'titulo']],

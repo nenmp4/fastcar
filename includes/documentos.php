@@ -44,6 +44,9 @@ const TIPOS_DOCUMENTOS_FECHAMENTO = [
     // 27/10/2026 — "puxada" de débitos (IPVA/licenciamento/multas), lida
     // por IA e usada pra declarar os débitos no contrato de compra.
     'consulta_debitos'       => 'Consulta de débitos do veículo (IPVA/licenciamento/multas)',
+    // 18/12/2026 — Departamento de quitação (admin/quitacao.php).
+    'boleto_quitacao'        => 'Boleto de quitação do financiamento',
+    'termo_quitacao'         => 'Termo/comprovante de quitação do financiamento',
 ];
 
 /**
@@ -62,7 +65,7 @@ const TIPOS_DOCUMENTOS_FECHAMENTO = [
  * obrigatórios são os que o cliente sobe no wizard: CNH/comprovante de
  * endereço/contrato de financiamento/CRLV).
  */
-const TIPOS_DOCUMENTOS_FECHAMENTO_OPCIONAIS = ['comprovante_pagamento', 'laudo_avaliacao', 'procuracao', 'consulta_debitos'];
+const TIPOS_DOCUMENTOS_FECHAMENTO_OPCIONAIS = ['comprovante_pagamento', 'laudo_avaliacao', 'procuracao', 'consulta_debitos', 'boleto_quitacao', 'termo_quitacao'];
 
 define('UPLOADS_DIR', dirname(__DIR__) . '/storage/uploads');
 const UPLOAD_MAX_BYTES = 40 * 1024 * 1024; // 40MB (09/11/2026: era 10MB — procuração/contrato escaneado passava disso)

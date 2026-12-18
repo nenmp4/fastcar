@@ -91,7 +91,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $rotuloPerfil = ['super_admin' => 'Super admin', 'supervisor' => 'Supervisor', 'consultor' => 'Consultor', 'vendedor' => 'Vendedor',
-    'financeiro' => 'Financeiro', 'avaliador' => 'Avaliador'];
+    'financeiro' => 'Financeiro', 'avaliador' => 'Avaliador', 'quitacao' => 'Quitação', 'multas' => 'Multas'];
 $usuarios = $db->query("SELECT id, nome, perfil, plantao_fim_expediente FROM usuarios WHERE bloqueado = 0 ORDER BY CASE perfil WHEN 'consultor' THEN 1 WHEN 'vendedor' THEN 2 WHEN 'avaliador' THEN 3 WHEN 'financeiro' THEN 4 WHEN 'supervisor' THEN 5 ELSE 6 END, nome")->fetchAll();
 $registrosDia = $gestor ? pontoRegistrosDoDia($dia) : [];
 // Faltas no mês do dia escolhido, por pessoa (coluna "Faltas no mês").

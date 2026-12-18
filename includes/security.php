@@ -224,6 +224,21 @@ function requireAcessoCatalogoRevenda(): void {
 }
 
 /**
+ * Departamentos de Quitação e de Multas (18/12/2026, mockup aprovado:
+ * "departamento de quitação... acesso todos contratos de financiamento
+ * procurações" / "departamento de multas... gestão de multas e CNHs").
+ * Cada um tem perfil próprio e siloed (ver admin/_bootstrap.php);
+ * super_admin e supervisor também abrem (supervisor só acompanha).
+ */
+function podeAcessarQuitacao(): bool {
+    return in_array($_SESSION['admin_perfil'] ?? '', ['super_admin', 'supervisor', 'quitacao'], true);
+}
+
+function podeAcessarMultas(): bool {
+    return in_array($_SESSION['admin_perfil'] ?? '', ['super_admin', 'supervisor', 'multas'], true);
+}
+
+/**
  * Página inicial de cada perfil — vendedor/financeiro/avaliador são
  * siloed (ver guards em admin/_bootstrap.php), nunca caem no dashboard do
  * funil de compra. Movida de admin/login.php (20/09/2026) pra cá em
@@ -236,6 +251,8 @@ function paginaInicialPorPerfil(string $perfil): string {
         'vendedor' => '/admin/vendas.php',
         'financeiro' => '/admin/financeiro.php',
         'avaliador' => '/admin/avaliacoes.php',
+        'quitacao' => '/admin/quitacao.php',
+        'multas' => '/admin/multas.php',
         default => '/admin/index.php',
     };
 }

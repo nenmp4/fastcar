@@ -60,7 +60,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // requireSuperAdmin(), então só outro super_admin consegue criar
             // mais um. Qualquer valor fora da lista cai pro padrão seguro.
             $perfilPost = (string)($_POST['perfil'] ?? '');
-            $perfil = in_array($perfilPost, ['consultor', 'supervisor', 'vendedor', 'financeiro', 'avaliador', 'super_admin'], true) ? $perfilPost : 'consultor';
+            $perfil = in_array($perfilPost, ['consultor', 'supervisor', 'vendedor', 'financeiro', 'avaliador', 'quitacao', 'multas', 'super_admin'], true) ? $perfilPost : 'consultor';
             $whatsapp = trim((string)($_POST['whatsapp'] ?? ''));
             $cpf = trim((string)($_POST['cpf'] ?? ''));
 
@@ -97,7 +97,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $perfil = 'super_admin';
                 } else {
                     $perfilPost = (string)($_POST['perfil'] ?? '');
-                    $perfil = in_array($perfilPost, ['consultor', 'supervisor', 'vendedor', 'financeiro', 'avaliador', 'super_admin'], true) ? $perfilPost : 'consultor';
+                    $perfil = in_array($perfilPost, ['consultor', 'supervisor', 'vendedor', 'financeiro', 'avaliador', 'quitacao', 'multas', 'super_admin'], true) ? $perfilPost : 'consultor';
                 }
                 $bloqueado = !empty($_POST['bloqueado']);
 
@@ -188,7 +188,7 @@ $leadsAtivosPorUsuario = $stAtivosU->fetchAll(PDO::FETCH_KEY_PAIR);
 $editandoId = (int)($_GET['editar'] ?? 0);
 $editando = $editandoId ? buscarUsuario($editandoId) : null;
 
-$labelPerfil = ['super_admin' => 'Super admin', 'consultor' => 'Consultor', 'supervisor' => 'Supervisor (acompanhamento)', 'vendedor' => 'Vendedor (módulo de vendas)', 'financeiro' => 'Gestão financeira'];
+$labelPerfil = ['super_admin' => 'Super admin', 'consultor' => 'Consultor', 'supervisor' => 'Supervisor (acompanhamento)', 'vendedor' => 'Vendedor (módulo de vendas)', 'financeiro' => 'Gestão financeira', 'avaliador' => 'Avaliador', 'quitacao' => '🏦 Quitação', 'multas' => '🚦 Multas'];
 ?>
 <!doctype html>
 <html lang="pt-br">
@@ -242,6 +242,8 @@ $labelPerfil = ['super_admin' => 'Super admin', 'consultor' => 'Consultor', 'sup
                         <option value="vendedor" <?= $perfilAtual === 'vendedor' ? 'selected' : '' ?>>Vendedor (módulo de vendas/revenda)</option>
                         <option value="financeiro" <?= $perfilAtual === 'financeiro' ? 'selected' : '' ?>>Gestão financeira (módulo financeiro)</option>
                         <option value="avaliador" <?= $perfilAtual === 'avaliador' ? 'selected' : '' ?>>Avaliador (checklist de vistoria do veículo)</option>
+                        <option value="quitacao" <?= $perfilAtual === 'quitacao' ? 'selected' : '' ?>>🏦 Quitação (contratos de financiamento e procurações)</option>
+                        <option value="multas" <?= $perfilAtual === 'multas' ? 'selected' : '' ?>>🚦 Multas (multas de trânsito e CNHs dos compradores)</option>
                         <option value="super_admin" <?= $perfilAtual === 'super_admin' ? 'selected' : '' ?>>⚠️ Super admin (acesso total ao sistema)</option>
                     </select>
                     <label style="font-weight:normal">

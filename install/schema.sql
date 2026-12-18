@@ -509,7 +509,10 @@ CREATE TABLE IF NOT EXISTS usuarios (
     -- vistoria/avaliação do veículo, compra e venda) — perfil dedicado, só
     -- acessa admin/avaliacoes.php/admin/avaliacao.php, nunca o funil de
     -- compra/vendas/WhatsApp — ver includes/security.php::podeAcessarAvaliacoes().
-    perfil TEXT DEFAULT 'consultor' CHECK (perfil IN ('super_admin','closer','consultor','supervisor','vendedor','financeiro','avaliador')),
+    -- 'quitacao'/'multas' adicionados em 18/12/2026 (Departamentos de
+    -- Quitação e de Multas, admin/quitacao.php e admin/multas.php — perfis
+    -- siloed, ver admin/_bootstrap.php).
+    perfil TEXT DEFAULT 'consultor' CHECK (perfil IN ('super_admin','closer','consultor','supervisor','vendedor','financeiro','avaliador','quitacao','multas')),
     bloqueado INTEGER DEFAULT 0,
     -- 20/09/2026, "dois fatores... tentativa de login" — bloqueio
     -- AUTOMÁTICO e temporário por senha errada repetida (distinto de
@@ -1687,3 +1690,31 @@ CREATE TABLE IF NOT EXISTS cobranca_eventos (
 );
 CREATE INDEX IF NOT EXISTS idx_cobranca_eventos_tel ON cobranca_eventos(telefone, created_at);
 CREATE INDEX IF NOT EXISTS idx_cobranca_eventos_data ON cobranca_eventos(created_at);
+
+-- 18/12/2026 — Departamento de multas (admin/multas.php, includes/multas.php).
+-- Cada notificação de multa de trânsito que chega: placa + data da infração,
+-- com quem estava o carro naquele dia (calculado na hora do registro por
+-- ouvidoriaComQuemEstaCarro() e guardado aqui como foto do momento) e o
+-- andamento (aberta → condutor indicado / paga / Fastcar paga / recurso).
+CREATE TABLE IF NOT EXISTS multas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    placa TEXT NOT NULL,
+    oportunidade_id INTEGER REFERENCES oportunidades(id),
+    venda_id INTEGER REFERENCES vendas(id),
+    data_infracao DATE,
+    auto_infracao TEXT DEFAULT '',
+    orgao TEXT DEFAULT '',
+    descricao TEXT DEFAULT '',
+    valor REAL,
+    prazo_indicacao DATE,
+    condutor_tipo TEXT DEFAULT '',   -- comprador / fastcar / vendedor_original / antes_cadastro / '' (não achou)
+    condutor_nome TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'aberta' CHECK (status IN ('aberta','indicada','paga','fastcar_paga','recurso','cancelada')),
+    observacao TEXT DEFAULT '',
+    criado_por INTEGER REFERENCES usuarios(id),
+    resolvida_em DATETIME,
+    created_at DATETIME DEFAULT (datetime('now','localtime')),
+    updated_at DATETIME DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_multas_status ON multas(status, prazo_indicacao);
+CREATE INDEX IF NOT EXISTS idx_multas_placa ON multas(placa);

@@ -240,6 +240,13 @@ function auditoriaEventosDistintos(): array {
 function auditoriaRotuloEvento(string $evento): string {
     return match ($evento) {
         'login' => '🔓 Login',
+        'quitacao_registrada' => '🏦 Financiamento quitado',
+        'quitacao_desfeita' => '🏦 Quitação desfeita',
+        'quitacao_financiamento_editado' => '🏦 Dados do financiamento editados',
+        'quitacao_excel' => '🏦 Excel da quitação baixado',
+        'multa_registrada' => '🚦 Multa registrada',
+        'multa_status' => '🚦 Multa atualizada',
+        'multa_cnh_preenchida' => '🪪 CNH do comprador preenchida',
         'documento_aberto' => '📄 Documento aberto',
         'documento_acesso_negado' => '⛔ Documento barrado (fora da carteira)',
         'alerta_volume_documentos' => '🚨 Alerta: muitos documentos abertos',

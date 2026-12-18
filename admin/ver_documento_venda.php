@@ -9,7 +9,11 @@
 
 require_once __DIR__ . '/_bootstrap.php';
 require_once __DIR__ . '/../includes/acesso_documentos.php';
-requireAcessoVendas();
+// 18/12/2026 — Departamento de multas também (CNH do comprador / indicação de condutor).
+if (!podeAcessarVendas() && !podeAcessarMultas()) {
+    http_response_code(403);
+    exit('Acesso restrito.');
+}
 
 $id = (int)($_GET['id'] ?? 0);
 $db = getDB();

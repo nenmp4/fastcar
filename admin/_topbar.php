@@ -86,6 +86,10 @@ $tbGrupos = [
         ['🌙 Acesso fora do horário', '/admin/acesso_expediente.php', $tbVeTudo],
         ['🔥 Avisos de lead quente', '/admin/avisos_lead_quente.php', $tbSuper],
     ],
+    'Departamentos' => [
+        ['🏦 Quitação', '/admin/quitacao.php', podeAcessarQuitacao()],
+        ['🚦 Multas', '/admin/multas.php', podeAcessarMultas()],
+    ],
     'Admin' => [
         ['📣 Ouvidoria', '/admin/ouvidoria_inbox.php', $tbSuper],
         ['🎫 Tickets da ouvidoria', '/admin/ouvidoria_tickets.php', $tbSuper],
@@ -116,6 +120,8 @@ $tbMapa = [
     'clientes.php' => ['Clientes', null],
     'cliente_detalhe.php' => ['Cliente', 'clientes.php'],
     'veiculos.php' => ['Veículos (frota)', null],
+    'quitacao.php' => ['Departamento de quitação', null],
+    'multas.php' => ['Departamento de multas', null],
     'veiculo_midias.php' => ['Fotos e vídeos do veículo', 'veiculos.php'],
     'veiculo_historico.php' => ['Histórico do veículo', 'veiculos.php'],
     'relatorio_lucro_veiculos.php' => ['Lucro por veículo', 'veiculos.php'],

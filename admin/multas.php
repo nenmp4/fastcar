@@ -1,0 +1,293 @@
+<?php
+/**
+ * 🚦 Departamento de multas (18/12/2026, mockup aprovado). Ver
+ * includes/multas.php. Perfil `multas` cai direto aqui (siloed em
+ * _bootstrap.php); super_admin também entra; supervisor só acompanha.
+ */
+require_once __DIR__ . '/_bootstrap.php';
+require_once __DIR__ . '/../includes/multas.php';
+
+if (!podeAcessarMultas()) {
+    http_response_code(403);
+    exit('Acesso restrito ao Departamento de multas.');
+}
+$podeAgir = in_array($_SESSION['admin_perfil'] ?? '', ['super_admin', 'multas'], true);
+$meId = (int)$_SESSION['admin_id'];
+$meNome = (string)$_SESSION['admin_nome'];
+$erro = '';
+$sucesso = '';
+$filtrosMultas = ['abertas' => 'Em aberto', 'prazo7' => '⏳ Indicar até 7 dias', 'fastcar' => '🏢 Fastcar paga',
+    'resolvidas' => '✅ Resolvidas', 'todas' => 'Todas'];
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $acao = (string)($_POST['acao'] ?? '');
+    if (!$podeAgir) {
+        http_response_code(403);
+        exit('Seu perfil só acompanha o Departamento de multas.');
+    } elseif (!validateCSRF($_POST['csrf_token'] ?? '')) {
+        $erro = 'Sessão expirada, recarregue a página e tente de novo.';
+    } elseif ($acao === 'registrar') {
+        try {
+            $idNova = multasRegistrar([
+                'placa' => $_POST['placa'] ?? '', 'data_infracao' => $_POST['data_infracao'] ?? '',
+                'prazo_indicacao' => $_POST['prazo_indicacao'] ?? '', 'auto_infracao' => $_POST['auto_infracao'] ?? '',
+                'orgao' => $_POST['orgao'] ?? '', 'descricao' => $_POST['descricao'] ?? '',
+                'valor' => valorMonetario($_POST['valor'] ?? null), 'observacao' => $_POST['observacao'] ?? '',
+            ], $meId);
+            $m = multasBuscar($idNova);
+            auditoriaRegistrar('multa_registrada', $meId, $meNome, 'multa', $idNova,
+                'Multa ' . $m['placa'] . ' de ' . date('d/m/Y', strtotime($m['data_infracao'])) . ' — condutor: '
+                . (MULTAS_CONDUTOR_ROTULO[$m['condutor_tipo']] ?? '') . ($m['condutor_nome'] ? ' (' . $m['condutor_nome'] . ')' : ''));
+            header('Location: /admin/multas.php?ok=' . urlencode('Multa registrada.') . '#multa-' . $idNova);
+            exit;
+        } catch (RuntimeException $e) {
+            $erro = $e->getMessage();
+        }
+    } elseif ($acao === 'status') {
+        $idM = (int)($_POST['multa_id'] ?? 0);
+        $status = (string)($_POST['status'] ?? '');
+        if (multasMudarStatus($idM, $status, (string)($_POST['obs'] ?? ''))) {
+            auditoriaRegistrar('multa_status', $meId, $meNome, 'multa', $idM, 'Multa #' . $idM . ' → ' . MULTAS_STATUS[$status]);
+            header('Location: /admin/multas.php?' . http_build_query(['f' => $_POST['f'] ?? 'abertas', 'ok' => 'Multa atualizada: ' . MULTAS_STATUS[$status]]) . '#multa-' . $idM);
+            exit;
+        }
+        $erro = 'Não deu pra atualizar essa multa.';
+    } elseif ($acao === 'salvar_cnh') {
+        $vendaId = (int)($_POST['venda_id'] ?? 0);
+        if (multasSalvarCnh($vendaId, (string)($_POST['cnh'] ?? ''))) {
+            auditoriaRegistrar('multa_cnh_preenchida', $meId, $meNome, 'venda', $vendaId, 'Nº da CNH do comprador preenchido pelo Departamento de multas.');
+            header('Location: /admin/multas.php?' . http_build_query(['cnh' => $_POST['cnh_f'] ?? '', 'ok' => 'CNH salva.']) . '#cnhs');
+            exit;
+        }
+        $erro = 'CNH inválida — o número tem pelo menos 9 dígitos.';
+    } else {
+        $erro = 'Ação desconhecida.';
+    }
+}
+if (isset($_GET['ok'])) $sucesso = mb_substr(clean((string)$_GET['ok']), 0, 200);
+
+// Consulta rápida (GET, só leitura).
+$cPlaca = trim((string)($_GET['placa'] ?? ''));
+$cData = (string)($_GET['data'] ?? date('Y-m-d'));
+if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $cData)) $cData = date('Y-m-d');
+$consulta = null;
+$consultou = $cPlaca !== '';
+if ($consultou) $consulta = multasConsultarCondutor($cPlaca, $cData);
+
+$filtro = array_key_exists($_GET['f'] ?? '', $filtrosMultas) ? (string)$_GET['f'] : 'abertas';
+$q = trim((string)($_GET['q'] ?? ''));
+$lista = multasListar($filtro, $q);
+$resumo = multasResumo();
+$soSemCnh = ($_GET['cnh'] ?? '') !== 'todos';
+$cnhs = multasCnhCompradores($soSemCnh);
+$classeStatus = ['aberta' => 'badge-atraso', 'recurso' => 'badge-aviso', 'indicada' => 'badge-info', 'paga' => 'badge-ok', 'fastcar_paga' => 'badge-ok', 'cancelada' => ''];
+?>
+<!doctype html>
+<html lang="pt-br">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Departamento de multas — Fastcar CRM</title>
+<link rel="stylesheet" href="/admin/assets/style.css?v=<?= @filemtime(__DIR__ . '/assets/style.css') ?: 1 ?>">
+<link rel="stylesheet" href="/admin/assets/mobile.css?v=<?= @filemtime(__DIR__ . '/assets/mobile.css') ?: 1 ?>">
+<script src="/admin/assets/mobile.js?v=<?= @filemtime(__DIR__ . '/assets/mobile.js') ?: 1 ?>" defer></script>
+<?php include __DIR__ . '/_pwa_head.php'; ?>
+<style>
+.mt-consulta { background: var(--navy); color: #fff; }
+.mt-consulta h2, .mt-consulta label { color: #fff; }
+.mt-linha { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+.mt-linha > div { flex: 1 1 160px; }
+.mt-linha > .mt-btn { flex: 0 0 auto; }
+.mt-res { background: #fff; color: var(--texto, #1f2937); border-radius: var(--raio); padding: 14px; margin-top: 12px; }
+.mt-res.fastcar { border-left: 5px solid var(--laranja); }
+.mt-res.comprador { border-left: 5px solid var(--verde); }
+.mt-res.nao { border-left: 5px solid var(--vermelho); }
+.mt-acoes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.mt-acoes form { margin: 0; }
+.mt-acoes button, .mt-acoes .btn { margin-top: 0; }
+.mt-falta { color: var(--vermelho); font-weight: 600; }
+details.mt-mais summary { cursor: pointer; color: var(--azul); }
+</style>
+</head>
+<body>
+<?php include __DIR__ . '/_impersonando_banner.php'; ?>
+<?php include __DIR__ . '/_topbar.php'; ?>
+<main>
+<?php if ($erro): ?><div class="alerta-erro"><?= e($erro) ?></div><?php endif; ?>
+<?php if ($sucesso): ?><div class="alerta-sucesso"><?= e($sucesso) ?></div><?php endif; ?>
+
+<div class="card mt-consulta">
+    <h2>⚡ Consulta rápida — com quem estava o carro?</h2>
+    <form method="get" class="mt-linha">
+        <div><label>Placa</label><input type="text" name="placa" value="<?= e($cPlaca) ?>" placeholder="ABC1D23" required autocapitalize="characters"></div>
+        <div><label>Data da infração</label><input type="date" name="data" value="<?= e($cData) ?>" max="<?= date('Y-m-d') ?>"></div>
+        <div class="mt-btn"><button type="submit">🔎 Consultar</button></div>
+    </form>
+    <?php if ($consultou): ?>
+        <?php if (!$consulta): ?>
+            <div class="mt-res nao">❌ Placa <strong><?= e(multasNormalizarPlaca($cPlaca)) ?></strong> não está no sistema. Confira a placa da notificação.</div>
+        <?php else: ?>
+            <?php $tipoC = (string)$consulta['com']; ?>
+            <div class="mt-res <?= $tipoC === 'comprador' ? 'comprador' : 'fastcar' ?>">
+                <strong><?= e($consulta['veiculo']) ?> · <?= e(strtoupper((string)$consulta['placa'])) ?></strong><br>
+                Em <?= date('d/m/Y', strtotime($cData)) ?> estava com:
+                <strong><?= e($consulta['nome'] ?: MULTAS_CONDUTOR_ROTULO[$tipoC] ?? '—') ?></strong>
+                <small>(<?= e(MULTAS_CONDUTOR_ROTULO[$tipoC] ?? $tipoC) ?><?= $consulta['desde'] ? ' desde ' . date('d/m/Y', strtotime($consulta['desde'])) : '' ?><?= $consulta['ate'] ? ' até ' . date('d/m/Y', strtotime($consulta['ate'])) : '' ?>)</small>
+                <?php if ($tipoC === 'comprador'): ?>
+                    <br>CPF <?= e($consulta['cpf'] ?: '—') ?> · CNH
+                    <?= $consulta['cnh_ok'] ? '✅ ' . e($consulta['cnh']) : '<span class="mt-falta">⚠️ falta no cadastro</span>' ?>
+                    · <?= e($consulta['telefone'] ?: 'sem telefone') ?>
+                <?php elseif ($tipoC === 'fastcar'): ?>
+                    <br>O carro estava no estoque — <strong>a Fastcar paga</strong> (ou indica quem estava usando).
+                <?php else: ?>
+                    <br>Antes de o carro ser da Fastcar — confira com o vendedor original.
+                <?php endif; ?>
+                <div class="mt-acoes">
+                    <?php if ($tipoC === 'comprador' && $consulta['venda_id']): ?>
+                        <a class="btn" href="/admin/indicacao_condutor.php?venda=<?= (int)$consulta['venda_id'] ?>" target="_blank" rel="noopener">🖨️ Formulário de indicação</a>
+                        <?php if (!$consulta['cnh_ok'] && ($wa = multasLinkPedirCnh(['comprador_telefone' => $consulta['telefone'], 'comprador_nome' => $consulta['nome'], 'veiculo_marca' => $consulta['veiculo']]))): ?>
+                            <a class="btn" href="<?= e($wa) ?>" target="_blank" rel="noopener">💬 Pedir CNH no WhatsApp</a>
+                        <?php endif; ?>
+                    <?php endif; ?>
+                    <?php if ($podeAgir): ?><a class="btn btn-primary" href="#registrar" onclick="document.getElementById('mt-registrar').open=true">➕ Registrar multa</a><?php endif; ?>
+                </div>
+            </div>
+        <?php endif; ?>
+    <?php endif; ?>
+</div>
+
+<div class="stat-grid">
+    <a class="stat-card <?= $resumo['abertas'] ? 'alerta' : 'neutro' ?>" href="?f=abertas"><div class="valor"><?= $resumo['abertas'] ?></div>
+        <div class="rotulo">Multas em aberto<?= $resumo['valor_aberto'] > 0 ? '<br><small>' . multasMoeda($resumo['valor_aberto']) . '</small>' : '' ?></div></a>
+    <a class="stat-card <?= $resumo['prazo7'] ? 'alerta' : 'neutro' ?>" href="?f=prazo7"><div class="valor"><?= $resumo['prazo7'] ?></div><div class="rotulo">⏳ Indicar condutor até 7 dias</div></a>
+    <a class="stat-card <?= $resumo['sem_cnh'] ? 'alerta' : 'sucesso' ?>" href="#cnhs"><div class="valor"><?= $resumo['sem_cnh'] ?></div><div class="rotulo">🪪 Vendidos sem CNH</div></a>
+    <a class="stat-card neutro" href="?f=fastcar"><div class="valor"><?= $resumo['fastcar'] ?></div><div class="rotulo">🏢 Fastcar paga</div></a>
+    <a class="stat-card sucesso" href="?f=resolvidas"><div class="valor"><?= $resumo['resolvidas_mes'] ?></div><div class="rotulo">✅ Resolvidas no mês</div></a>
+</div>
+
+<?php if ($podeAgir): ?>
+<div class="card" id="registrar">
+    <details id="mt-registrar" <?= ($erro && ($_POST['acao'] ?? '') === 'registrar') || ($consulta && $podeAgir && isset($_GET['registrar'])) ? 'open' : '' ?>>
+        <summary><strong>➕ Registrar multa</strong></summary>
+        <form method="post" style="margin-top:10px">
+            <?= csrfField() ?>
+            <input type="hidden" name="acao" value="registrar">
+            <div class="grid-2">
+                <div><label>Placa *</label><input type="text" name="placa" required value="<?= e($_POST['placa'] ?? ($consulta ? strtoupper((string)$consulta['placa']) : $cPlaca)) ?>"></div>
+                <div><label>Data da infração *</label><input type="date" name="data_infracao" required max="<?= date('Y-m-d') ?>" value="<?= e($_POST['data_infracao'] ?? ($consultou ? $cData : '')) ?>"></div>
+                <div><label>Prazo pra indicar condutor</label><input type="date" name="prazo_indicacao" value="<?= e($_POST['prazo_indicacao'] ?? '') ?>"></div>
+                <div><label>Valor (R$)</label><input type="text" inputmode="decimal" name="valor" placeholder="195,23" value="<?= e($_POST['valor'] ?? '') ?>"></div>
+                <div><label>Nº do auto de infração</label><input type="text" name="auto_infracao" value="<?= e($_POST['auto_infracao'] ?? '') ?>"></div>
+                <div><label>Órgão autuador</label><input type="text" name="orgao" placeholder="DETRAN-SP, PRF, Prefeitura..." value="<?= e($_POST['orgao'] ?? '') ?>"></div>
+            </div>
+            <label>Infração</label><input type="text" name="descricao" placeholder="Ex: excesso de velocidade até 20%" value="<?= e($_POST['descricao'] ?? '') ?>">
+            <label>Observação</label><input type="text" name="observacao" value="<?= e($_POST['observacao'] ?? '') ?>">
+            <button type="submit">💾 Registrar</button>
+            <small>O condutor (com quem o carro estava no dia) é calculado na hora de registrar.</small>
+        </form>
+    </details>
+</div>
+<?php endif; ?>
+
+<div class="card">
+    <h3>📋 Multas</h3>
+    <nav class="etapas-nav">
+        <?php foreach ($filtrosMultas as $k => $r): ?>
+            <a href="?<?= e(http_build_query(['f' => $k, 'q' => $q])) ?>" class="<?= $k === $filtro ? 'ativo' : '' ?>"><?= e($r) ?></a>
+        <?php endforeach; ?>
+    </nav>
+    <form method="get" class="mt-linha" style="margin:10px 0">
+        <input type="hidden" name="f" value="<?= e($filtro) ?>">
+        <div><input type="text" name="q" value="<?= e($q) ?>" placeholder="Buscar por placa, nº do auto ou condutor"></div>
+        <div class="mt-btn"><button type="submit">🔎</button></div>
+    </form>
+    <table class="tabela-oportunidades">
+        <thead><tr><th>Veículo</th><th>Infração</th><th>Condutor no dia</th><th>Prazo indicação</th><th>Situação</th><th>Ações</th></tr></thead>
+        <tbody>
+        <?php if (!$lista): ?><tr><td colspan="6">Nenhuma multa nesse filtro.</td></tr><?php endif; ?>
+        <?php foreach ($lista as $m): ?>
+            <?php $vencida = $m['status'] === 'aberta' && $m['prazo_indicacao'] && $m['prazo_indicacao'] < date('Y-m-d');
+                  $perto = $m['status'] === 'aberta' && $m['prazo_indicacao'] && !$vencida && $m['prazo_indicacao'] <= date('Y-m-d', strtotime('+7 days'));
+                  $cnhOkM = cnhNumeroPreenchido($m['comprador_cnh'] ?? ''); ?>
+            <tr id="multa-<?= (int)$m['id'] ?>">
+                <td><strong><?= e(trim(($m['veiculo_marca'] ?? '') . ' ' . ($m['veiculo_modelo'] ?? '')) ?: 'Placa fora do sistema') ?></strong><br><small><?= e($m['placa']) ?></small></td>
+                <td><?= date('d/m/Y', strtotime($m['data_infracao'])) ?><?= $m['valor'] !== null ? ' · ' . multasMoeda((float)$m['valor']) : '' ?>
+                    <?php if ($m['descricao']): ?><br><small><?= e($m['descricao']) ?></small><?php endif; ?>
+                    <?php if ($m['auto_infracao']): ?><br><small>Auto <?= e($m['auto_infracao']) ?><?= $m['orgao'] ? ' · ' . e($m['orgao']) : '' ?></small><?php endif; ?></td>
+                <td><?= e($m['condutor_nome'] ?: '—') ?><br><small><?= e(MULTAS_CONDUTOR_ROTULO[$m['condutor_tipo']] ?? $m['condutor_tipo']) ?>
+                    <?php if ($m['condutor_tipo'] === 'comprador'): ?> · CNH <?= $cnhOkM ? '✅' : '<span class="mt-falta">⚠️ falta</span>' ?><?php endif; ?></small></td>
+                <td><?= $m['prazo_indicacao'] ? date('d/m/Y', strtotime($m['prazo_indicacao'])) : '—' ?>
+                    <?php if ($vencida): ?><br><span class="badge badge-atraso">prazo passou</span><?php elseif ($perto): ?><br><span class="badge badge-aviso">vence logo</span><?php endif; ?></td>
+                <td><span class="badge <?= $classeStatus[$m['status']] ?? '' ?>"><?= e(MULTAS_STATUS[$m['status']] ?? $m['status']) ?></span>
+                    <?php if ($m['observacao']): ?><br><small><?= nl2br(e($m['observacao'])) ?></small><?php endif; ?></td>
+                <td>
+                    <div class="mt-acoes">
+                    <?php if ($m['condutor_tipo'] === 'comprador' && $m['venda_id']): ?>
+                        <a class="btn" href="/admin/indicacao_condutor.php?venda=<?= (int)$m['venda_id'] ?>" target="_blank" rel="noopener">🖨️ Formulário</a>
+                        <?php if (!$cnhOkM && ($wa = multasLinkPedirCnh($m + ['comprador_nome' => $m['condutor_nome']]))): ?><a class="btn" href="<?= e($wa) ?>" target="_blank" rel="noopener">💬 Pedir CNH</a><?php endif; ?>
+                    <?php endif; ?>
+                    <?php if ($podeAgir): ?>
+                        <details class="mt-mais"><summary>Mudar situação</summary>
+                            <form method="post">
+                                <?= csrfField() ?>
+                                <input type="hidden" name="acao" value="status">
+                                <input type="hidden" name="multa_id" value="<?= (int)$m['id'] ?>">
+                                <input type="hidden" name="f" value="<?= e($filtro) ?>">
+                                <select name="status"><?php foreach (MULTAS_STATUS as $k => $r): ?><option value="<?= $k ?>" <?= $k === $m['status'] ? 'selected' : '' ?>><?= e($r) ?></option><?php endforeach; ?></select>
+                                <input type="text" name="obs" placeholder="Observação (opcional)">
+                                <button type="submit">Salvar</button>
+                            </form>
+                        </details>
+                    <?php endif; ?>
+                    </div>
+                </td>
+            </tr>
+        <?php endforeach; ?>
+        </tbody>
+    </table>
+</div>
+
+<div class="card" id="cnhs">
+    <h3>🪪 CNHs dos compradores</h3>
+    <p><small>Quem está com cada carro hoje. Corra atrás da CNH antes de chegar uma multa.</small></p>
+    <nav class="etapas-nav">
+        <a href="?cnh=#cnhs" class="<?= $soSemCnh ? 'ativo' : '' ?>">⚠️ Só sem CNH (<?= $resumo['sem_cnh'] ?>)</a>
+        <a href="?cnh=todos#cnhs" class="<?= !$soSemCnh ? 'ativo' : '' ?>">Todos</a>
+    </nav>
+    <table class="tabela-oportunidades">
+        <thead><tr><th>Comprador</th><th>Veículo</th><th>CNH</th><th>Ações</th></tr></thead>
+        <tbody>
+        <?php if (!$cnhs): ?><tr><td colspan="4"><?= $soSemCnh ? '🎉 Todo comprador já tem CNH no cadastro.' : 'Nenhum carro vendido/locado.' ?></td></tr><?php endif; ?>
+        <?php foreach ($cnhs as $c): ?>
+            <tr>
+                <td><?= e($c['comprador_nome'] ?: '—') ?><br><small><?= e($c['comprador_telefone']) ?><?= ($c['tipo_contrato'] ?? '') === 'locacao' ? ' · 🔑 locação' : '' ?></small></td>
+                <td><?= e(trim($c['veiculo_marca'] . ' ' . $c['veiculo_modelo'] . ' ' . $c['veiculo_ano'])) ?><br><small><?= e(strtoupper((string)$c['veiculo_placa'])) ?></small></td>
+                <td><?= $c['cnh_ok'] ? '✅ ' . e($c['comprador_cnh']) : '<span class="mt-falta">⚠️ falta</span>' ?></td>
+                <td><div class="mt-acoes">
+                    <?php if (!$c['cnh_ok'] && $podeAgir): ?>
+                        <form method="post" class="mt-linha">
+                            <?= csrfField() ?>
+                            <input type="hidden" name="acao" value="salvar_cnh">
+                            <input type="hidden" name="venda_id" value="<?= (int)$c['venda_id'] ?>">
+                            <input type="hidden" name="cnh_f" value="<?= $soSemCnh ? '' : 'todos' ?>">
+                            <div><input type="text" inputmode="numeric" name="cnh" placeholder="Nº da CNH" required></div>
+                            <div class="mt-btn"><button type="submit">💾</button></div>
+                        </form>
+                    <?php endif; ?>
+                    <?php if (!$c['cnh_ok'] && ($wa = multasLinkPedirCnh($c))): ?><a class="btn" href="<?= e($wa) ?>" target="_blank" rel="noopener">💬 Pedir</a><?php endif; ?>
+                    <a class="btn" href="/admin/indicacao_condutor.php?venda=<?= (int)$c['venda_id'] ?>" target="_blank" rel="noopener">🖨️ Formulário</a>
+                </div></td>
+            </tr>
+        <?php endforeach; ?>
+        </tbody>
+    </table>
+</div>
+</main>
+<?php include __DIR__ . '/_pwa_register.php'; ?>
+<?php include __DIR__ . '/_notify.php'; ?>
+<?php include __DIR__ . '/_scroll_restore.php'; ?>
+<?php include __DIR__ . '/_acao_popup.php'; ?>
+<?php include __DIR__ . '/_confirm_dialog.php'; ?>
+<?php include __DIR__ . '/_zapi_status.php'; ?>
+</body>
+</html>
