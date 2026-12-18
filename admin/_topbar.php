@@ -89,10 +89,10 @@ $tbGrupos = [
     'Departamentos' => [
         ['🏦 Quitação', '/admin/quitacao.php', podeAcessarQuitacao()],
         ['🚦 Multas', '/admin/multas.php', podeAcessarMultas()],
-    ],
-    'Admin' => [
         ['📣 Ouvidoria', '/admin/ouvidoria_inbox.php', $tbSuper],
         ['🎫 Tickets da ouvidoria', '/admin/ouvidoria_tickets.php', $tbSuper],
+    ],
+    'Admin' => [
         ['👤 Usuários', '/admin/usuarios.php', $tbSuper],
         ['🕒 Cartão de ponto', '/admin/ponto.php', $tbVeTudo],
         ['🕵️ Auditoria', '/admin/auditoria.php', $tbSuper],
