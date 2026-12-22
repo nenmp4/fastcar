@@ -64,6 +64,9 @@ const TIPOS_DOCUMENTOS_VENDA_EXTRA = [
     'termo_retirada_amigavel' => 'Termo de devolução amigável / autorização de retirada (assinado)',
     // 26/11/2026 — opcional, só quando o veículo sai com multa/IPVA em aberto (admin/termo_debitos.php).
     'termo_debitos_veiculo'   => 'Termo de ciência e confissão de débitos do veículo (assinado)',
+    // 22/12/2026 — "tem local para subir esse tipo de documento" (termo de moto reserva/garantia
+    // feito fora do sistema). Impresso, assinado à mão e anexado aqui. 1 arquivo por venda.
+    'termo_responsabilidade'  => 'Termo de responsabilidade / outro documento assinado',
 ];
 
 /**

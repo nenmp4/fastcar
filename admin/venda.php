@@ -1541,7 +1541,7 @@ $percentualFipe = ($v['valor_fipe_referencia'] && $v['preco_venda'])
                     <?php if ($temArquivo): ?>
                         <span class="badge badge-ok">✅ anexado <?= date('d/m', strtotime($doc['updated_at'])) ?></span>
                     <?php else: ?>
-                        <span class="badge"><?= $tipo === 'termo_debitos_veiculo' ? '— só se o carro tem multa/IPVA em aberto' : '— só quando o veículo volta' ?></span>
+                        <span class="badge"><?= $tipo === 'termo_debitos_veiculo' ? '— só se o carro tem multa/IPVA em aberto' : ($tipo === 'termo_responsabilidade' ? '— quando houver (ex.: moto reserva, garantia)' : '— só quando o veículo volta') ?></span>
                     <?php endif; ?>
                 </td>
                 <td><?= $temArquivo ? 'equipe' : '—' ?></td>
@@ -1565,7 +1565,7 @@ $percentualFipe = ($v['valor_fipe_referencia'] && $v['preco_venda'])
                                 <button type="submit">Continuar → assinatura na tela</button>
                             </form>
                         </details>
-                    <?php else: ?>
+                    <?php elseif ($tipo === 'termo_retirada_amigavel'): ?>
                         <a class="btn" href="/admin/termo_retirada.php?id=<?= (int)$id ?>" target="_blank" style="margin-left:6px">🖨️ Imprimir termo</a>
                     <?php endif; ?>
                 </td>
@@ -1574,6 +1574,7 @@ $percentualFipe = ($v['valor_fipe_referencia'] && $v['preco_venda'])
         </tbody>
     </table>
     <p><small>🖨️ <strong>Termo de retirada amigável:</strong> imprima, o cliente preenche local/data e assina à mão — depois anexe a cópia assinada aqui embaixo escolhendo "Termo de devolução amigável".</small></p>
+    <p><small>📄 <strong>Termo de responsabilidade / outro documento:</strong> pra termo feito fora do sistema (ex.: moto reserva durante garantia). Imprima, o cliente assina e anexe aqui embaixo escolhendo "Termo de responsabilidade". Cabe 1 arquivo — anexar de novo substitui.</small></p>
     <p><small>🖨️ <strong>Termo de débitos (opcional):</strong> use quando o carro sai com multa/IPVA em aberto — o comprador assume pagar no prazo e os custos se o carro for apreendido. Informe o valor e o comprador assina na tela — o termo assinado fica salvo aqui sozinho.</small></p>
 
     <?php if ($_SESSION['admin_perfil'] !== 'supervisor'): ?>
