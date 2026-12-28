@@ -370,6 +370,14 @@ $extraWhere = '';
 // fechado a partir do dashboard. "✅ Fechadas" na nav abaixo busca fora do
 // conjunto de etapas ativas — monta sua própria lista de etapas pro WHERE
 // em vez de sempre usar ETAPAS_ATIVAS.
+// 28/12/2026, Jean: "Leads que entrou hoje / ontem / antes de ontem / a 3,4,5,6,7
+// dias atrás… Preciso disso no Dashboard" — ?filtro=dia2…dia7 (hoje/ontem
+// continuam com o nome de sempre). Mesmo critério dos cards da faixa
+// "Leads por dia" abaixo: lead de WhatsApp, ainda em etapa ativa.
+if (preg_match('/^dia([2-7])$/', $filtroEspecial, $mDia)) {
+    $etapasEscopo = ETAPAS_ATIVAS;
+    $extraWhere = " AND o.origem = 'whatsapp' AND date(o.created_at) = date('now','localtime','-" . (int)$mDia[1] . " day')";
+} else
 switch ($filtroEspecial) {
     case 'hoje':
         $etapasEscopo = ETAPAS_ATIVAS;
@@ -880,6 +888,46 @@ $filtroEspecialLabel = [
     'reabertos' => 'Leads reabertos da fila de encerrados — chame pelo WhatsApp Box (follow-up manual)',
     'encerrados_auto' => 'Encerrados automaticamente por falta de resposta — reabra (↩️) quem vale um follow-up',
 ][$filtroEspecial] ?? '';
+if ($filtroEspecialLabel === '' && preg_match('/^dia([2-7])$/', $filtroEspecial, $mDiaL)) {
+    $filtroEspecialLabel = ((int)$mDiaL[1] === 2 ? 'Leads de antes de ontem' : 'Leads de ' . (int)$mDiaL[1] . ' dias atrás')
+        . ' (' . date('d/m', strtotime('-' . (int)$mDiaL[1] . ' days')) . ')';
+}
+// Faixa "Leads por dia" (hoje até 7 dias atrás) — contagem com o mesmo
+// critério do filtro e o mesmo escopo da lista (consultor = carteira dele;
+// quem vê tudo respeita o filtro por consultor).
+$leadsPorDia = array_fill(0, 8, 0);
+if ($souDono || perfilVeTudo()) {
+    $phDia = implode(',', array_fill(0, count(ETAPAS_ATIVAS), '?'));
+    $sqlDia = "SELECT CAST(julianday(date('now','localtime')) - julianday(date(o.created_at)) AS INTEGER) AS d, COUNT(*) AS n
+               FROM oportunidades o
+               WHERE o.etapa IN ({$phDia}) AND o.origem = 'whatsapp'
+                 AND date(o.created_at) >= date('now','localtime','-7 day')";
+    $paramsDia = ETAPAS_ATIVAS;
+    if ($souDono) { $sqlDia .= ' AND o.responsavel_id = ?'; $paramsDia[] = $meuId; }
+    elseif ($consultorFiltro > 0) { $sqlDia .= ' AND o.responsavel_id = ?'; $paramsDia[] = $consultorFiltro; }
+    $stmtDia = $db->prepare($sqlDia . ' GROUP BY d');
+    $stmtDia->execute($paramsDia);
+    foreach ($stmtDia->fetchAll() as $rd) {
+        $dd = (int)$rd['d'];
+        if ($dd >= 0 && $dd <= 7) $leadsPorDia[$dd] = (int)$rd['n'];
+    }
+}
+$qsConsultorDia = (!$souDono && $consultorFiltro > 0) ? '&consultor=' . $consultorFiltro : '';
+$renderLeadsPorDia = function () use ($leadsPorDia, $filtroEspecial, $souDono, $qsConsultorDia) {
+    $nomes = ['Hoje', 'Ontem', 'Antes de ontem', '3 dias atrás', '4 dias atrás', '5 dias atrás', '6 dias atrás', '7 dias atrás'];
+    $total = array_sum($leadsPorDia);
+    echo '<div class="leads-dia-titulo">📥 ' . ($souDono ? 'Meus leads por dia' : 'Leads por dia') . ' <span>— ' . $total . ' nos últimos 8 dias</span></div>';
+    echo '<div class="leads-dia-grid">';
+    foreach ($nomes as $i => $nome) {
+        $f = $i === 0 ? 'hoje' : ($i === 1 ? 'ontem' : 'dia' . $i);
+        $cls = ($i === 0 ? 'alerta' : 'neutro') . ($filtroEspecial === $f ? ' ativo' : '');
+        echo '<a class="stat-card ' . $cls . '" href="/admin/index.php?filtro=' . $f . $qsConsultorDia . '">'
+           . '<div class="valor">' . (int)$leadsPorDia[$i] . '</div>'
+           . '<div class="rotulo">' . e($nome) . '</div>'
+           . '<div class="leads-dia-data">' . date('d/m', strtotime('-' . $i . ' days')) . '</div></a>';
+    }
+    echo '</div>';
+};
 if ($filtroEspecialLabel !== ''): ?>
 <div class="card" style="display:flex;align-items:center;justify-content:space-between;padding:12px 20px;margin-bottom:14px">
     <span>🔎 Mostrando: <strong><?= e($filtroEspecialLabel) ?></strong></span>
@@ -916,6 +964,7 @@ if ($filtroEspecialLabel !== ''): ?>
         <div class="rotulo">Leads reabertos pra você — fazer follow-up pelo WhatsApp Box</div>
     </a>
     <?php endif; ?>
+    <?php $renderLeadsPorDia(); ?>
     <div class="stat-grid">
         <a class="stat-card" href="/admin/index.php">
             <div class="valor"><?= (int)$stats['ativas'] ?></div>
@@ -924,14 +973,6 @@ if ($filtroEspecialLabel !== ''): ?>
         <a class="stat-card <?= $stats['atrasadas'] > 0 ? 'alerta' : '' ?>" href="/admin/index.php?filtro=atrasadas">
             <div class="valor"><?= (int)$stats['atrasadas'] ?></div>
             <div class="rotulo">Atrasadas</div>
-        </a>
-        <a class="stat-card alerta" href="/admin/index.php?filtro=hoje">
-            <div class="valor"><?= (int)$stats['novas_hoje'] ?></div>
-            <div class="rotulo">Meus leads de hoje</div>
-        </a>
-        <a class="stat-card azul-forte" href="/admin/index.php?filtro=ontem">
-            <div class="valor"><?= (int)$stats['novas_ontem'] ?></div>
-            <div class="rotulo">Meus leads de ontem</div>
         </a>
         <a class="stat-card neutro" href="/admin/index.php?filtro=semana">
             <div class="valor"><?= (int)$stats['recebidas_semana'] ?></div>
@@ -963,6 +1004,7 @@ if ($filtroEspecialLabel !== ''): ?>
         </div>
     </div>
 <?php elseif (perfilVeTudo()): ?>
+    <?php $renderLeadsPorDia(); ?>
     <div class="stat-grid">
         <a class="stat-card" href="/admin/index.php">
             <div class="valor"><?= (int)$stats['ativas'] ?></div>
@@ -971,14 +1013,6 @@ if ($filtroEspecialLabel !== ''): ?>
         <a class="stat-card <?= $stats['atrasadas'] > 0 ? 'alerta' : '' ?>" href="/admin/index.php?filtro=atrasadas">
             <div class="valor"><?= (int)$stats['atrasadas'] ?></div>
             <div class="rotulo">Atrasadas</div>
-        </a>
-        <a class="stat-card neutro" href="/admin/index.php?filtro=hoje">
-            <div class="valor"><?= (int)$stats['novas_hoje'] ?></div>
-            <div class="rotulo">Leads novos hoje</div>
-        </a>
-        <a class="stat-card neutro" href="/admin/index.php?filtro=ontem">
-            <div class="valor"><?= (int)$stats['novas_ontem'] ?></div>
-            <div class="rotulo">Leads novos ontem</div>
         </a>
         <a class="stat-card neutro" href="/admin/index.php?filtro=semana">
             <div class="valor"><?= (int)$stats['novas_semana'] ?></div>

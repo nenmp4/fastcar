@@ -1002,3 +1002,15 @@ main { min-width: 0; }
 /* Card "Fechamentos por consultor" (dashboard, super_admin — 09/11/2026) */
 .fech-barra { display: block; margin-top: 6px; max-width: 260px; height: 8px; background: var(--fundo); border-radius: 999px; overflow: hidden; }
 .fech-barra span { display: block; height: 100%; background: var(--verde); border-radius: 999px; }
+
+/* 28/12/2026 — faixa "Leads por dia" do dashboard (hoje até 7 dias atrás). */
+.leads-dia-titulo { font-size: 13px; font-weight: 700; color: var(--texto); margin: 0 0 8px; }
+.leads-dia-titulo span { font-weight: 500; color: var(--texto-suave); }
+.leads-dia-grid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 10px; margin-bottom: 18px; }
+.leads-dia-grid .stat-card { padding: 12px 12px; min-width: 0; }
+.leads-dia-grid .stat-card .valor { font-size: 24px; }
+.leads-dia-grid .stat-card .rotulo { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.leads-dia-grid .stat-card.ativo { box-shadow: 0 0 0 2px var(--azul); }
+.leads-dia-data { font-size: 11px; color: var(--texto-suave); margin-top: 2px; }
+@media (max-width: 1000px) { .leads-dia-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 520px) { .leads-dia-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

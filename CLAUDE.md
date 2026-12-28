@@ -7619,6 +7619,7 @@ segue no schema sem uso novo, não removida sem ganho real),
   com os leads certos, sem vazar o lead do outro consultor nem o já
   fechado; cor vermelha/azul-forte conferida nos 2 cards + `php -l` +
   `tests/smoke.php` limpos (0 avisos). Sem migração de schema.
+- **Faixa "📥 Leads por dia" no dashboard** (28/12/2026, Jean: "Leads que entrou hoje / ontem / antes de ontem / a 3,4,5,6,7 dias atrás… Preciso disso no Dashboard", mockup aprovado) — `admin/index.php`: 8 cartões clicáveis (Hoje em vermelho, Ontem, Antes de ontem, 3 a 7 dias atrás), cada um com a quantidade e a data, + total dos 8 dias; substituem os cartões antigos de hoje/ontem (consultor e super admin/supervisor). Clicar abre a lista do dia (`?filtro=hoje|ontem|dia2…dia7`, banner "Mostrando… (dd/mm)" + Limpar filtro). Mesmo critério de sempre do "Leads novos hoje": lead de WhatsApp (`origem='whatsapp'`) ainda em etapa ativa; consultor vê só a carteira dele, quem vê tudo respeita o filtro por consultor (contagem em 1 query agrupada por dia). CSS `.leads-dia-grid` (`admin/assets/style.css`): 8 colunas, 4 até 1000px, 2 até 520px. Testado via HTTP em banco isolado (contagens por dia por perfil, lead de 8 dias e lead perdido fora, listas filtradas) + Chromium 360/1366 sem estouro nem erro JS.
 - **Rebrand visual do admin** (13/09/2026, José achou o visual anterior
   "pobre" comparado ao JurídicoSaaS) — `admin/assets/style.css` trocou o
   roxo/indigo genérico pela paleta real da marca (`--azul: #2f6fed`,
