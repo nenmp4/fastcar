@@ -247,6 +247,7 @@ function auditoriaRotuloEvento(string $evento): string {
         'multa_registrada' => '🚦 Multa registrada',
         'multa_status' => '🚦 Multa atualizada',
         'multa_cnh_preenchida' => '🪪 CNH do comprador preenchida',
+        'multa_msg_ouvidoria' => '💬 Mensagem pro condutor (Ouvidoria)',
         'documento_aberto' => '📄 Documento aberto',
         'documento_acesso_negado' => '⛔ Documento barrado (fora da carteira)',
         'alerta_volume_documentos' => '🚨 Alerta: muitos documentos abertos',

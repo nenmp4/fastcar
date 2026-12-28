@@ -198,3 +198,63 @@ function multasLinkPedirCnh(array $r): string {
         . ' completo (indicação de condutor em caso de multa), pode nos mandar uma foto da sua CNH? Obrigado!';
     return 'https://wa.me/' . $tel . '?text=' . rawurlencode($msg);
 }
+
+/**
+ * 💬 Mensagem pro condutor pelo WhatsApp da Ouvidoria (28/12/2026, "usar
+ * ouvidoria adicionar botão para enviar mensagem para condutor"). Texto
+ * pronto conforme o caso; a pessoa confere/edita e envia, 1 por vez.
+ * $m = linha de multasListar()/multasBuscar() OU dados da consulta rápida
+ * (placa/data_infracao/valor/auto_infracao/prazo_indicacao, todos opcionais).
+ */
+function multasTextoMensagemCondutor(string $nome, string $veiculo, string $placa, bool $cnhOk, ?array $m = null): string {
+    $primeiro = trim(explode(' ', trim($nome))[0] ?? '');
+    $primeiro = $primeiro !== '' ? mb_convert_case(mb_strtolower($primeiro), MB_CASE_TITLE) : '';
+    $oi = 'Olá' . ($primeiro !== '' ? ", {$primeiro}" : '') . '! Aqui é da Fastcar.';
+    $veic = trim($veiculo) !== '' ? trim($veiculo) : 'veículo';
+    $placa = strtoupper(trim($placa));
+    if ($m === null) {
+        return $oi . ' Pra deixarmos o cadastro do ' . $veic . ($placa ? " (placa {$placa})" : '')
+            . ' completo — indicação de condutor em caso de multa — pode nos mandar uma foto da sua CNH (frente e verso)? Obrigado!';
+    }
+    $data = !empty($m['data_infracao']) ? date('d/m/Y', strtotime((string)$m['data_infracao'])) : '';
+    $txt = $oi . ' Chegou uma notificação de multa do ' . $veic . ($placa ? " placa {$placa}" : '')
+        . ($data ? ", infração do dia {$data}" : '')
+        . (isset($m['valor']) && $m['valor'] !== null && $m['valor'] !== '' ? ', valor ' . multasMoeda((float)$m['valor']) : '')
+        . (!empty($m['auto_infracao']) ? ' (auto nº ' . $m['auto_infracao'] . ')' : '') . '.';
+    $txt .= ' Nessa data o veículo estava com você, então vamos fazer a indicação de condutor no seu nome'
+        . (!empty($m['prazo_indicacao']) ? ' (prazo até ' . date('d/m/Y', strtotime((string)$m['prazo_indicacao'])) . ')' : '') . '.';
+    $txt .= $cnhOk ? ' Qualquer dúvida é só responder aqui.'
+        : ' Pra isso precisamos de uma foto da sua CNH (frente e verso) — pode nos mandar por aqui?';
+    return $txt;
+}
+
+/**
+ * Envia pela instância da Ouvidoria pro comprador da venda (telefone sempre
+ * lido do cadastro da venda, nunca do formulário). A conversa fica na caixa
+ * da Ouvidoria, ligada à venda.
+ */
+function multasEnviarPelaOuvidoria(int $vendaId, ?int $multaId, string $texto, int $usuarioId): array {
+    require_once __DIR__ . '/ouvidoria_inbox.php';
+    $st = getDB()->prepare("SELECT id, comprador_nome, comprador_telefone FROM vendas WHERE id = ?");
+    $st->execute([$vendaId]);
+    $v = $st->fetch();
+    if (!$v) return ['ok' => false, 'erro' => 'Venda não encontrada.'];
+    $tel = normalizarTelefone((string)$v['comprador_telefone']);
+    if (strlen($tel) < 12) return ['ok' => false, 'erro' => 'Esse comprador está sem telefone válido no cadastro da venda.'];
+    $texto = trim(strip_tags($texto));
+    if ($texto === '') return ['ok' => false, 'erro' => 'Escreva a mensagem.'];
+    if (mb_strlen($texto) > 2000) return ['ok' => false, 'erro' => 'Mensagem muito longa (máx. 2.000 caracteres).'];
+
+    $conv = ouvidoriaConversa($tel);
+    $campos = [];
+    if (trim((string)($conv['nome'] ?? '')) === '' && trim((string)$v['comprador_nome']) !== '') $campos['nome'] = mb_substr(trim((string)$v['comprador_nome']), 0, 80);
+    if (empty($conv['venda_id'])) $campos['venda_id'] = $vendaId;
+    if ($campos) ouvidoriaSalvarConversa($tel, $campos);
+
+    $r = enviarMensagemManualOuvidoria($tel, $texto, $usuarioId);
+    if (!$r['ok']) return $r;
+    $u = buscarUsuario($usuarioId);
+    auditoriaRegistrar('multa_msg_ouvidoria', $usuarioId, (string)($u['nome'] ?? ''), 'venda', $vendaId,
+        'Mensagem pro condutor pela Ouvidoria (' . $tel . ')' . ($multaId ? " — multa #{$multaId}" : '') . ': ' . mb_substr($texto, 0, 300));
+    return ['ok' => true, 'telefone' => $tel];
+}

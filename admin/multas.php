@@ -60,11 +60,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             exit;
         }
         $erro = 'CNH inválida — o número tem pelo menos 9 dígitos.';
+    } elseif ($acao === 'enviar_ouvidoria') {
+        $vendaId = (int)($_POST['venda_id'] ?? 0);
+        $multaId = (int)($_POST['multa_id'] ?? 0) ?: null;
+        $r = multasEnviarPelaOuvidoria($vendaId, $multaId, (string)($_POST['texto'] ?? ''), $meId);
+        if ($r['ok']) {
+            $voltar = (string)($_POST['voltar'] ?? '');
+            if (!preg_match('~^/admin/multas\.php(\?[^#]*)?(#[\w-]+)?$~', $voltar)) $voltar = '/admin/multas.php';
+            [$base, $ancora] = array_pad(explode('#', $voltar, 2), 2, '');
+            $base .= (str_contains($base, '?') ? '&' : '?') . 'ok=' . urlencode('Mensagem enviada pelo WhatsApp da Ouvidoria.') . '&ouv=' . rawurlencode($r['telefone']);
+            header('Location: ' . $base . ($ancora !== '' ? '#' . $ancora : ''));
+            exit;
+        }
+        $erro = $r['erro'];
     } else {
         $erro = 'Ação desconhecida.';
     }
 }
 if (isset($_GET['ok'])) $sucesso = mb_substr(clean((string)$_GET['ok']), 0, 200);
+$ouvTel = preg_replace('/\D/', '', (string)($_GET['ouv'] ?? ''));
+$ouvAtiva = function_exists('evolutionConfiguredOuvidoria') && evolutionConfiguredOuvidoria();
+/** Botão que abre o modal de mensagem pela Ouvidoria (só quem pode agir, com venda e telefone). */
+$btnOuvidoria = function (int $vendaId, ?int $multaId, string $nome, string $telefone, string $texto, string $ancora) use ($podeAgir, $ouvAtiva): string {
+    if (!$podeAgir || $vendaId <= 0 || strlen(preg_replace('/\D/', '', $telefone)) < 10) return '';
+    return '<button type="button" class="btn mt-ouv-btn"' . ($ouvAtiva ? '' : ' disabled title="Instância da Ouvidoria não configurada"')
+        . ' data-venda="' . $vendaId . '" data-multa="' . (int)$multaId . '" data-nome="' . e($nome) . '" data-tel="' . e($telefone)
+        . '" data-texto="' . e($texto) . '" data-ancora="' . e($ancora) . '">💬 Enviar pela Ouvidoria</button>';
+};
 
 // Consulta rápida (GET, só leitura).
 $cPlaca = trim((string)($_GET['placa'] ?? ''));
@@ -114,7 +136,7 @@ details.mt-mais summary { cursor: pointer; color: var(--azul); }
 <?php include __DIR__ . '/_topbar.php'; ?>
 <main>
 <?php if ($erro): ?><div class="alerta-erro"><?= e($erro) ?></div><?php endif; ?>
-<?php if ($sucesso): ?><div class="alerta-sucesso"><?= e($sucesso) ?></div><?php endif; ?>
+<?php if ($sucesso): ?><div class="alerta-sucesso"><?= e($sucesso) ?><?php if ($ouvTel !== '' && ($_SESSION['admin_perfil'] ?? '') === 'super_admin'): ?> <a href="/admin/ouvidoria_inbox.php?telefone=<?= e($ouvTel) ?>">Abrir conversa →</a><?php endif; ?></div><?php endif; ?>
 
 <div class="card mt-consulta">
     <h2>⚡ Consulta rápida — com quem estava o carro?</h2>
@@ -148,6 +170,9 @@ details.mt-mais summary { cursor: pointer; color: var(--azul); }
                         <?php if (!$consulta['cnh_ok'] && ($wa = multasLinkPedirCnh(['comprador_telefone' => $consulta['telefone'], 'comprador_nome' => $consulta['nome'], 'veiculo_marca' => $consulta['veiculo']]))): ?>
                             <a class="btn" href="<?= e($wa) ?>" target="_blank" rel="noopener">💬 Pedir CNH no WhatsApp</a>
                         <?php endif; ?>
+                        <?= $btnOuvidoria((int)$consulta['venda_id'], null, (string)$consulta['nome'], (string)$consulta['telefone'],
+                            multasTextoMensagemCondutor((string)$consulta['nome'], (string)$consulta['veiculo'], (string)$consulta['placa'], (bool)$consulta['cnh_ok'], ['data_infracao' => $cData]),
+                            '/admin/multas.php?' . http_build_query(['placa' => $cPlaca, 'data' => $cData])) ?>
                     <?php endif; ?>
                     <?php if ($podeAgir): ?><a class="btn btn-primary" href="#registrar" onclick="document.getElementById('mt-registrar').open=true">➕ Registrar multa</a><?php endif; ?>
                 </div>
@@ -225,6 +250,9 @@ details.mt-mais summary { cursor: pointer; color: var(--azul); }
                     <?php if ($m['condutor_tipo'] === 'comprador' && $m['venda_id']): ?>
                         <a class="btn" href="/admin/indicacao_condutor.php?venda=<?= (int)$m['venda_id'] ?>" target="_blank" rel="noopener">🖨️ Formulário</a>
                         <?php if (!$cnhOkM && ($wa = multasLinkPedirCnh($m + ['comprador_nome' => $m['condutor_nome']]))): ?><a class="btn" href="<?= e($wa) ?>" target="_blank" rel="noopener">💬 Pedir CNH</a><?php endif; ?>
+                        <?= $btnOuvidoria((int)$m['venda_id'], (int)$m['id'], (string)$m['condutor_nome'], (string)$m['comprador_telefone'],
+                            multasTextoMensagemCondutor((string)$m['condutor_nome'], trim(($m['veiculo_marca'] ?? '') . ' ' . ($m['veiculo_modelo'] ?? '')), (string)$m['placa'], $cnhOkM, $m),
+                            '/admin/multas.php?' . http_build_query(['f' => $filtro, 'q' => $q]) . '#multa-' . (int)$m['id']) ?>
                     <?php endif; ?>
                     <?php if ($podeAgir): ?>
                         <details class="mt-mais"><summary>Mudar situação</summary>
@@ -275,6 +303,9 @@ details.mt-mais summary { cursor: pointer; color: var(--azul); }
                         </form>
                     <?php endif; ?>
                     <?php if (!$c['cnh_ok'] && ($wa = multasLinkPedirCnh($c))): ?><a class="btn" href="<?= e($wa) ?>" target="_blank" rel="noopener">💬 Pedir</a><?php endif; ?>
+                    <?php if (!$c['cnh_ok']): ?><?= $btnOuvidoria((int)$c['venda_id'], null, (string)$c['comprador_nome'], (string)$c['comprador_telefone'],
+                        multasTextoMensagemCondutor((string)$c['comprador_nome'], trim($c['veiculo_marca'] . ' ' . $c['veiculo_modelo']), (string)$c['veiculo_placa'], false, null),
+                        '/admin/multas.php?' . http_build_query(['cnh' => $soSemCnh ? '' : 'todos']) . '#cnhs') ?><?php endif; ?>
                     <a class="btn" href="/admin/indicacao_condutor.php?venda=<?= (int)$c['venda_id'] ?>" target="_blank" rel="noopener">🖨️ Formulário</a>
                 </div></td>
             </tr>
@@ -282,6 +313,47 @@ details.mt-mais summary { cursor: pointer; color: var(--azul); }
         </tbody>
     </table>
 </div>
+<?php if ($podeAgir): ?>
+<dialog id="mt-ouv-modal" class="modal-lancamento">
+    <form method="post">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.5rem">
+            <h2 style="margin:0">💬 Mensagem pela Ouvidoria</h2>
+            <button type="button" onclick="this.closest('dialog').close()" style="background:none;border:none;font-size:1.6rem;font-weight:700;cursor:pointer;line-height:1;padding:0 .25rem;color:var(--texto-suave)" aria-label="Fechar">&times;</button>
+        </div>
+        <?= csrfField() ?>
+        <input type="hidden" name="acao" value="enviar_ouvidoria">
+        <input type="hidden" name="venda_id" id="mt-ouv-venda">
+        <input type="hidden" name="multa_id" id="mt-ouv-multa">
+        <input type="hidden" name="voltar" id="mt-ouv-voltar">
+        <p>Para: <strong id="mt-ouv-para"></strong></p>
+        <label>Mensagem (confira antes de enviar)</label>
+        <textarea name="texto" id="mt-ouv-texto" rows="7" maxlength="2000" required style="width:100%"></textarea>
+        <p><small>Sai pelo número da Ouvidoria, assinada "Vitória (Ouvidoria)". A resposta do cliente cai na caixa da Ouvidoria.</small></p>
+        <button type="submit">📤 Enviar</button>
+        <button type="button" class="btn-texto" onclick="this.closest('dialog').close()">Cancelar</button>
+    </form>
+</dialog>
+<script>
+(function () {
+    var dlg = document.getElementById('mt-ouv-modal');
+    if (!dlg) return;
+    document.addEventListener('click', function (ev) {
+        var b = ev.target.closest('.mt-ouv-btn');
+        if (!b || b.disabled) return;
+        document.getElementById('mt-ouv-venda').value = b.dataset.venda;
+        document.getElementById('mt-ouv-multa').value = b.dataset.multa || '';
+        document.getElementById('mt-ouv-voltar').value = b.dataset.ancora || '';
+        document.getElementById('mt-ouv-para').textContent = (b.dataset.nome || 'Condutor') + ' · ' + b.dataset.tel;
+        document.getElementById('mt-ouv-texto').value = b.dataset.texto || '';
+        dlg.showModal();
+    });
+    dlg.querySelector('form').addEventListener('submit', function () {
+        var btn = this.querySelector('button[type=submit]');
+        setTimeout(function () { btn.disabled = true; btn.textContent = 'Enviando...'; }, 0);
+    });
+})();
+</script>
+<?php endif; ?>
 </main>
 <?php include __DIR__ . '/_pwa_register.php'; ?>
 <?php include __DIR__ . '/_notify.php'; ?>
