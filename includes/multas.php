@@ -15,6 +15,7 @@
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/venda_documentos.php';
 require_once dirname(__DIR__) . '/chatbot-whatsapp/includes/mensagens_ouvidoria.php';
+require_once __DIR__ . '/ouvidoria_inbox.php'; // enviar texto/anexo pela Ouvidoria (OUVIDORIA_ANEXO_MIMES)
 
 const MULTAS_STATUS = [
     'aberta'       => '🔴 Em aberto',
@@ -233,7 +234,36 @@ function multasTextoMensagemCondutor(string $nome, string $veiculo, string $plac
  * lido do cadastro da venda, nunca do formulário). A conversa fica na caixa
  * da Ouvidoria, ligada à venda.
  */
-function multasEnviarPelaOuvidoria(int $vendaId, ?int $multaId, string $texto, int $usuarioId, string $placa = '', string $data = ''): array {
+/** Máx. de notificações anexadas numa mensagem (várias multas do mesmo condutor). */
+const MULTAS_ANEXOS_MAX = 10;
+
+/**
+ * Lê $_FILES[campo] (input multiple) e valida antes de mandar qualquer coisa:
+ * devolve [lista de ['nome','base64'], erro]. Tipos/limite iguais aos do anexo da Ouvidoria.
+ */
+function multasLerAnexos(array $files): array {
+    $lista = [];
+    $names = (array)($files['name'] ?? []);
+    foreach ($names as $i => $nome) {
+        $err = (int)($files['error'][$i] ?? UPLOAD_ERR_NO_FILE);
+        if ($err === UPLOAD_ERR_NO_FILE) continue;
+        if ($err !== UPLOAD_ERR_OK) return [[], 'Não deu pra receber o arquivo "' . $nome . '" (muito grande?).'];
+        $tmp = (string)($files['tmp_name'][$i] ?? '');
+        if (!is_uploaded_file($tmp)) return [[], 'Arquivo inválido.'];
+        $bytes = (string)file_get_contents($tmp);
+        if ($bytes === '' || strlen($bytes) > WHATSAPP_MIDIA_MAX_BYTES) return [[], 'O arquivo "' . $nome . '" está vazio ou maior que ' . (int)(WHATSAPP_MIDIA_MAX_BYTES / 1048576) . 'MB.'];
+        $mime = (string)(new finfo(FILEINFO_MIME_TYPE))->buffer($bytes);
+        $ext = strtolower(pathinfo((string)$nome, PATHINFO_EXTENSION));
+        if (!isset(OUVIDORIA_ANEXO_MIMES[$mime]) && !($mime === 'application/zip' && in_array($ext, ['docx', 'xlsx'], true))) {
+            return [[], 'O arquivo "' . $nome . '" não é foto, PDF ou documento aceito.'];
+        }
+        $lista[] = ['nome' => (string)$nome, 'base64' => base64_encode($bytes)];
+    }
+    if (count($lista) > MULTAS_ANEXOS_MAX) return [[], 'No máximo ' . MULTAS_ANEXOS_MAX . ' arquivos por mensagem.'];
+    return [$lista, ''];
+}
+
+function multasEnviarPelaOuvidoria(int $vendaId, ?int $multaId, string $texto, int $usuarioId, string $placa = '', string $data = '', array $anexos = []): array {
     require_once __DIR__ . '/ouvidoria_inbox.php';
     $st = getDB()->prepare("SELECT id, comprador_nome, comprador_telefone FROM vendas WHERE id = ?");
     $st->execute([$vendaId]);
@@ -254,12 +284,19 @@ function multasEnviarPelaOuvidoria(int $vendaId, ?int $multaId, string $texto, i
     $r = enviarMensagemManualOuvidoria($tel, $texto, $usuarioId);
     if (!$r['ok']) return $r;
     $u = buscarUsuario($usuarioId);
+    // Notificações anexadas (foto/PDF), uma por vez, logo depois do texto.
+    $anexosOk = 0;
+    $anexosFalha = [];
+    foreach ($anexos as $a) {
+        $ra = enviarAnexoManualOuvidoria($tel, $a['base64'], $a['nome'], '', $usuarioId);
+        if ($ra['ok']) $anexosOk++; else $anexosFalha[] = $a['nome'] . ' (' . ($ra['erro'] ?? 'falhou') . ')';
+    }
 
     // 28/12/2026 ("depois cliente aceitar agente marca como resolvido"): o aviso
     // deixa a multa registrada como 🔴 Em aberto até alguém marcar a resposta.
     // Pela consulta rápida (sem multa ainda): reaproveita a multa aberta da mesma
     // placa/data, senão registra uma nova.
-    $nota = date('d/m/Y H:i') . ': 💬 condutor avisado pela Ouvidoria — aguardando resposta.';
+    $nota = date('d/m/Y H:i') . ': 💬 condutor avisado pela Ouvidoria' . ($anexosOk ? " ({$anexosOk} notificação(ões) anexada(s))" : '') . ' — aguardando resposta.';
     $db = getDB();
     try {
         if (!$multaId && $placa !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $data)) {
@@ -268,7 +305,7 @@ function multasEnviarPelaOuvidoria(int $vendaId, ?int $multaId, string $texto, i
             $multaId = (int)$st->fetchColumn() ?: multasRegistrar(['placa' => $placa, 'data_infracao' => $data], $usuarioId);
         }
         if ($multaId) {
-            $db->prepare("UPDATE multas SET observacao = TRIM(COALESCE(observacao,'') || char(10) || ?), updated_at = datetime('now','localtime') WHERE id = ?")
+            $db->prepare("UPDATE multas SET observacao = TRIM(COALESCE(observacao,'') || char(10) || ?, char(10) || ' '), updated_at = datetime('now','localtime') WHERE id = ?")
                 ->execute([$nota, $multaId]);
         }
     } catch (Throwable $e) {
@@ -276,6 +313,7 @@ function multasEnviarPelaOuvidoria(int $vendaId, ?int $multaId, string $texto, i
         $multaId = null;
     }
     auditoriaRegistrar('multa_msg_ouvidoria', $usuarioId, (string)($u['nome'] ?? ''), 'venda', $vendaId,
-        'Mensagem pro condutor pela Ouvidoria (' . $tel . ')' . ($multaId ? " — multa #{$multaId}" : '') . ': ' . mb_substr($texto, 0, 300));
-    return ['ok' => true, 'telefone' => $tel, 'multa_id' => $multaId];
+        'Mensagem pro condutor pela Ouvidoria (' . $tel . ')' . ($multaId ? " — multa #{$multaId}" : '')
+        . ($anexos ? " — anexos: {$anexosOk}/" . count($anexos) : '') . ': ' . mb_substr($texto, 0, 300));
+    return ['ok' => true, 'telefone' => $tel, 'multa_id' => $multaId, 'anexos_ok' => $anexosOk, 'anexos_falha' => $anexosFalha];
 }

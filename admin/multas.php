@@ -63,13 +63,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($acao === 'enviar_ouvidoria') {
         $vendaId = (int)($_POST['venda_id'] ?? 0);
         $multaId = (int)($_POST['multa_id'] ?? 0) ?: null;
-        $r = multasEnviarPelaOuvidoria($vendaId, $multaId, (string)($_POST['texto'] ?? ''), $meId,
-            $multaId ? '' : (string)($_POST['placa'] ?? ''), $multaId ? '' : (string)($_POST['data'] ?? ''));
+        [$anexos, $erroAnexo] = multasLerAnexos($_FILES['anexos'] ?? []);
+        $r = $erroAnexo !== '' ? ['ok' => false, 'erro' => $erroAnexo]
+            : multasEnviarPelaOuvidoria($vendaId, $multaId, (string)($_POST['texto'] ?? ''), $meId,
+                $multaId ? '' : (string)($_POST['placa'] ?? ''), $multaId ? '' : (string)($_POST['data'] ?? ''), $anexos);
         if ($r['ok']) {
             $voltar = (string)($_POST['voltar'] ?? '');
             if (!preg_match('~^/admin/multas\.php(\?[^#]*)?(#[\w-]+)?$~', $voltar)) $voltar = '/admin/multas.php';
             [$base, $ancora] = array_pad(explode('#', $voltar, 2), 2, '');
-            $msgOk = 'Mensagem enviada pelo WhatsApp da Ouvidoria.';
+            $msgOk = 'Mensagem enviada pelo WhatsApp da Ouvidoria'
+                . (!empty($r['anexos_ok']) ? ' com ' . (int)$r['anexos_ok'] . ' anexo(s)' : '') . '.'
+                . (!empty($r['anexos_falha']) ? ' ⚠️ Não foi: ' . implode(', ', $r['anexos_falha']) . '.' : '');
             if (!empty($r['multa_id'])) {
                 $msgOk .= ' Multa #' . (int)$r['multa_id'] . ' em aberto até o cliente responder.';
                 if (!$multaId) { $base = '/admin/multas.php?f=abertas'; $ancora = 'multa-' . (int)$r['multa_id']; }
@@ -332,7 +336,7 @@ details.mt-mais summary { cursor: pointer; color: var(--azul); }
 </div>
 <?php if ($podeAgir): ?>
 <dialog id="mt-ouv-modal" class="modal-lancamento">
-    <form method="post">
+    <form method="post" enctype="multipart/form-data">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.5rem">
             <h2 style="margin:0">💬 Mensagem pela Ouvidoria</h2>
             <button type="button" onclick="this.closest('dialog').close()" style="background:none;border:none;font-size:1.6rem;font-weight:700;cursor:pointer;line-height:1;padding:0 .25rem;color:var(--texto-suave)" aria-label="Fechar">&times;</button>
@@ -347,6 +351,9 @@ details.mt-mais summary { cursor: pointer; color: var(--azul); }
         <p>Para: <strong id="mt-ouv-para"></strong></p>
         <label>Mensagem (confira antes de enviar)</label>
         <textarea name="texto" id="mt-ouv-texto" rows="7" maxlength="2000" required style="width:100%"></textarea>
+        <label>📎 Notificação da multa (foto ou PDF — pode escolher várias)</label>
+        <input type="file" name="anexos[]" id="mt-ouv-anexos" multiple accept="image/*,.pdf,.doc,.docx">
+        <p><small id="mt-ouv-anexos-info">Opcional. Até <?= MULTAS_ANEXOS_MAX ?> arquivos, cada um vai numa mensagem depois do texto.</small></p>
         <p><small>Sai pelo número da Ouvidoria, assinada "Vitória (Ouvidoria)". A resposta do cliente cai na caixa da Ouvidoria.</small></p>
         <p id="mt-ouv-aviso"><small>📋 Ao enviar, a multa fica registrada como <strong>🔴 Em aberto</strong> (placa e data da consulta). Quando o cliente aceitar, clique em "✅ Cliente aceitou" na lista.</small></p>
         <button type="submit">📤 Enviar</button>
@@ -368,7 +375,17 @@ details.mt-mais summary { cursor: pointer; color: var(--azul); }
         document.getElementById('mt-ouv-aviso').style.display = (b.dataset.multa && b.dataset.multa !== '0') ? 'none' : '';
         document.getElementById('mt-ouv-para').textContent = (b.dataset.nome || 'Condutor') + ' · ' + b.dataset.tel;
         document.getElementById('mt-ouv-texto').value = b.dataset.texto || '';
+        document.getElementById('mt-ouv-anexos').value = '';
+        document.getElementById('mt-ouv-anexos-info').textContent = 'Opcional. Até <?= MULTAS_ANEXOS_MAX ?> arquivos, cada um vai numa mensagem depois do texto.';
         dlg.showModal();
+    });
+    var LINHA = '\n\n📎 Segue em anexo a notificação.', LINHAS = '\n\n📎 Seguem em anexo as notificações.';
+    document.getElementById('mt-ouv-anexos').addEventListener('change', function () {
+        var t = document.getElementById('mt-ouv-texto'), n = this.files.length, total = 0;
+        for (var i = 0; i < n; i++) total += this.files[i].size;
+        t.value = t.value.replace(LINHA, '').replace(LINHAS, '') + (n === 1 ? LINHA : n > 1 ? LINHAS : '');
+        document.getElementById('mt-ouv-anexos-info').textContent = n ? n + ' arquivo(s) · ' + (total / 1048576).toFixed(1) + ' MB' : 'Opcional.';
+        if (n > <?= MULTAS_ANEXOS_MAX ?> || total > 80 * 1048576) { alert('Máximo <?= MULTAS_ANEXOS_MAX ?> arquivos e 80 MB por envio.'); this.value = ''; }
     });
     dlg.querySelector('form').addEventListener('submit', function () {
         var btn = this.querySelector('button[type=submit]');
