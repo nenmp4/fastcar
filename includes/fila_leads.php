@@ -84,11 +84,11 @@ function atribuirResponsavelAutomatico(): ?int {
     $db = getDB();
     $db->exec('BEGIN IMMEDIATE');
     try {
+        // 28/12/2026 ("não distribuir lead offline"): o plantão (lead pra quem
+        // está offline quando ninguém está disponível) foi DESLIGADO. Fora do
+        // expediente, em dia fechado ou sem ninguém online, o lead fica sem
+        // dono e é dividido na abertura da fila (distribuirOrfasRodizio()).
         $usuarioId = proximoDaFila(disponivelOnly: true);
-        // Dia fechado (fim de semana, por padrão): nem plantão — fica sem dono.
-        if ($usuarioId === null && filaDiaAberto()) {
-            $usuarioId = proximoDaFila(disponivelOnly: false, apenasPlantao: true);
-        }
         if ($usuarioId === null) {
             $db->exec('COMMIT');
             return null;
@@ -113,57 +113,37 @@ function atribuirResponsavelAutomatico(): ?int {
 }
 
 function proximoDaFila(bool $disponivelOnly, bool $apenasPlantao = false): ?int {
+    // 28/12/2026 ("consultor caio entrou recente está caindo mais leads pra
+    // ele / nunca manda lead só pro mesmo consultor / não distribuir lead
+    // offline"), regras confirmadas com o usuário:
+    //  - só recebe quem está ONLINE (disponivel=1) dentro do expediente;
+    //    plantão não existe mais (a marcação não tira ninguém do rodízio nem
+    //    dá lead pra quem está offline — $apenasPlantao ficou só por
+    //    compatibilidade e devolve sempre null);
+    //  - o teto de leads ativas NÃO trava mais o rodízio (com o teto, quem
+    //    tinha muita carteira saía e tudo caía no consultor novo);
+    //  - vai pra quem recebeu MENOS leads hoje; nunca 2 seguidos pra mesma
+    //    pessoa quando tem outro online; posicao_fila desempata.
+    if ($apenasPlantao || !$disponivelOnly) return null;
+    if (!filaDentroExpediente()) return null;
     $db = getDB();
-    $condicoes = ["bloqueado = 0", "perfil = 'consultor'"];
-    if ($apenasPlantao) {
-        $condicoes[] = 'plantao_fim_expediente = 1';
-    } else {
-        $condicoes[] = 'plantao_fim_expediente = 0';
-        if ($disponivelOnly) $condicoes[] = 'disponivel = 1';
-    }
-    $where = implode(' AND ', $condicoes);
-
-    // 26/10/2026, achado real ("era pra ficar off nesse horário" — lead caindo
-    // pro consultor às 19:34 com fechamento 19:20): o rodízio normal só confiava
-    // no "disponível" que o cron desliga; se o cron atrasar/não rodar, o lead
-    // ia pra quem ficou ligado. Agora, fora do expediente, o rodízio normal
-    // nunca entrega — só o plantão (abaixo) ou fica sem dono até a abertura.
-    if ($disponivelOnly && !$apenasPlantao && !filaDentroExpediente()) {
-        return null;
-    }
-
-    // Plantão: posicao_fila menor = há mais tempo (ou nunca) sem receber.
-    // Rodízio normal (26/11/2026, "equilíbrio de lead distribuição" — relatório
-    // do dia com 5/3/1): vai pra quem recebeu MENOS leads HOJE (oportunidades
-    // criadas hoje que estão com ele, inclusive as da madrugada/plantão);
-    // posicao_fila só desempata. Quem entra mais tarde, volta de pausa ou
-    // saiu do teto recebe primeiro até igualar.
-    $ordemHoje = ($disponivelOnly && !$apenasPlantao)
-        ? "(SELECT COUNT(*) FROM oportunidades o
-              WHERE o.responsavel_id = usuarios.id
-                AND date(o.created_at) = date('now','localtime')) ASC,"
-        : '';
-    $stmt = $db->query("
-        SELECT id FROM usuarios
-        WHERE {$where}
-        ORDER BY {$ordemHoje} posicao_fila ASC, id ASC
-    ");
-    $candidatos = $stmt->fetchAll(PDO::FETCH_COLUMN);
-
-    // Teto só se aplica ao rodízio normal (disponivelOnly) — plantão de
-    // fim de expediente sempre recebe, senão o lead ficaria largado fora
-    // do horário só porque o plantonista já está com 5+ ativas.
-    if (!$disponivelOnly || $apenasPlantao) {
-        return $candidatos ? (int)$candidatos[0] : null;
-    }
-    foreach ($candidatos as $id) {
-        if (contarOportunidadesAtivas((int)$id) < filaLeadsMaxAtivas()) {
-            return (int)$id;
+    $candidatos = $db->query("
+        SELECT id, posicao_fila FROM usuarios
+        WHERE bloqueado = 0 AND perfil = 'consultor' AND disponivel = 1
+        ORDER BY (SELECT COUNT(*) FROM oportunidades o
+                    WHERE o.responsavel_id = usuarios.id
+                      AND date(o.created_at) = date('now','localtime')) ASC,
+                 posicao_fila ASC, id ASC
+    ")->fetchAll();
+    if (!$candidatos) return null;
+    if (count($candidatos) > 1) {
+        // Último a receber = maior posicao_fila (contador monotônico).
+        $ultimo = (int)$db->query("SELECT id FROM usuarios WHERE perfil = 'consultor' AND posicao_fila > 0 ORDER BY posicao_fila DESC LIMIT 1")->fetchColumn();
+        foreach ($candidatos as $c) {
+            if ((int)$c['id'] !== $ultimo) return (int)$c['id'];
         }
     }
-    // Todo mundo disponível já está no teto — fica sem responsável (fila),
-    // igual ao comportamento de "ninguém disponível" de hoje.
-    return null;
+    return (int)$candidatos[0]['id'];
 }
 
 /**
@@ -541,7 +521,7 @@ function equalizarLeadsDoDiaParaConsultor(int $usuarioId, string $motivo): int {
         $st->execute([$usuarioId]);
         $u = $st->fetch();
         if (!$u || $u['perfil'] !== 'consultor' || (int)$u['disponivel'] !== 1 || (int)$u['bloqueado'] === 1
-            || (int)$u['plantao_fim_expediente'] === 1 || ($u['faltou_em'] ?? '') === date('Y-m-d')
+            || ($u['faltou_em'] ?? '') === date('Y-m-d')
             || !filaDentroExpediente()) {
             return 0;
         }
@@ -554,7 +534,7 @@ function equalizarLeadsDoDiaParaConsultor(int $usuarioId, string $motivo): int {
         $doadores = [];
         $nomes = [];
         foreach ($db->query("SELECT id, nome FROM usuarios WHERE perfil = 'consultor' AND bloqueado = 0
-                AND disponivel = 1 AND plantao_fim_expediente = 0 AND id != " . (int)$usuarioId)->fetchAll() as $d) {
+                AND disponivel = 1 AND id != " . (int)$usuarioId)->fetchAll() as $d) {
             $stHoje->execute([(int)$d['id']]);
             $doadores[(int)$d['id']] = (int)$stHoje->fetchColumn();
             $nomes[(int)$d['id']] = $d['nome'];

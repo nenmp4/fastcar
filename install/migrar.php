@@ -2838,3 +2838,11 @@ try {
     echo "❌ multas.notificacao_arquivo: {$e->getMessage()}\n";
 }
 
+// 28/12/2026 — consultor de compra não tem mais plantão (lead fora do horário
+// fica sem dono e é dividido na abertura). Limpa a marcação antiga.
+try {
+    $n = $db->exec("UPDATE usuarios SET plantao_fim_expediente = 0 WHERE perfil = 'consultor' AND plantao_fim_expediente = 1");
+    echo "✅ plantão de consultor removido ({$n})\n";
+} catch (Throwable $e) {
+    echo "❌ plantão consultor: {$e->getMessage()}\n";
+}

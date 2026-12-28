@@ -2186,11 +2186,10 @@ document.addEventListener('DOMContentLoaded', function () {
 
 <div class="card">
     <h3>📥 Fila de distribuição automática de leads</h3>
-    <p><small>Lead novo (bloco 2, na entrada) vai automaticamente pra quem estiver com "Disponível" ligado, em rodízio,
-       respeitando o teto de <?= filaLeadsMaxAtivas() ?> leads ativas por consultor (quem já está no teto é pulado no
-       rodízio). Se ninguém estiver disponível, cai em quem estiver marcado como plantão de fim de expediente abaixo —
-       vira responsável da oportunidade normalmente, nenhum lead fica sem dono fora do horário (plantão não respeita o
-       teto — nunca fica sem responsável fora do horário).</small></p>
+    <p><small>Lead novo vai só pra consultor <strong>online</strong> dentro do expediente: sempre pra quem recebeu
+       <strong>menos leads hoje</strong>, nunca 2 seguidos pra mesma pessoa (se tiver outro online). O teto de leads
+       ativas não trava o rodízio. Fora do horário, em dia fechado ou sem ninguém online, o lead fica sem dono (a IA
+       qualifica normal) e é dividido entre todos na abertura da fila. Não existe plantão pra consultor.</small></p>
 
     <form method="post" class="inline" style="margin-bottom:12px">
         <?= csrfField() ?>
@@ -2215,7 +2214,7 @@ document.addEventListener('DOMContentLoaded', function () {
             <?php endforeach; ?>
         </span>
         <button type="submit" style="margin-top:0">Salvar horário</button>
-        <small style="display:block;color:#666">Só nos dias marcados (padrão seg–sex). Nos dias desmarcados ninguém é ligado e nem o plantão recebe: o lead fica <strong>sem dono</strong>, a IA qualifica normalmente, os números de notificação continuam sendo avisados, e na abertura do próximo dia marcado os leads sem dono são divididos em rodízio. Nesses dias consultor e avaliador também não entram no sistema — só com liberação do supervisor (vendedor entra normal, só com a trava de horário).<br>
+        <small style="display:block;color:#666">Só nos dias marcados (padrão seg–sex). Nos dias desmarcados ninguém é ligado: o lead fica <strong>sem dono</strong>, a IA qualifica normalmente, os números de notificação continuam sendo avisados, e na abertura do próximo dia marcado os leads sem dono são divididos em rodízio. Nesses dias consultor e avaliador também não entram no sistema — só com liberação do supervisor (vendedor entra normal, só com a trava de horário).<br>
            Nos dias marcados, automático: liga "Disponível" de todo consultor na abertura
            (exceto quem foi marcado ausente hoje) e desliga todo mundo no fechamento. Roda via cron a cada poucos
            minutos (<code>cron/fila_horario_expediente.php</code>) — não precisa de ninguém clicando nada.</small>
@@ -2307,7 +2306,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
     <table class="tabela-oportunidades">
         <thead>
-            <tr><th>Nome</th><th>Status</th><th>Leads ativas</th><th>Último lead recebido</th><th>Plantão / falta</th></tr>
+            <tr><th>Nome</th><th>Status</th><th>Leads ativas</th><th>Último lead recebido</th><th>Falta</th></tr>
         </thead>
         <tbody>
         <?php foreach ($fila as $f): ?>
@@ -2342,7 +2341,6 @@ document.addEventListener('DOMContentLoaded', function () {
                 </td>
                 <td><?= $f['ultimo_lead_recebido_em'] ? date('d/m H:i', strtotime($f['ultimo_lead_recebido_em'])) : '— nunca —' ?></td>
                 <td>
-                    <?php if ($f['plantao_fim_expediente']): ?><span class="badge">🌙 plantão</span><br><?php endif; ?>
                     <a class="btn-texto" href="/admin/ponto.php#dia">🕒 no Cartão de ponto</a>
                 </td>
             </tr>

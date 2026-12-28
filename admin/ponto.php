@@ -139,7 +139,7 @@ $registrosMes = $usuarioMesDados ? pontoRegistrosDoMes($usuarioMes, $mes) : [];
     <p><small>O ponto bate sozinho: <strong>entrada</strong> = 1º acesso ao sistema no dia (login ou abrir o sistema já logado);
         <strong>saída</strong> = clicar em Sair ou ser desconectado no fim do expediente — sem isso, vale o <strong>último acesso</strong>.
         Falta é marcada aqui<?= $gestor ? '; quem tem falta hoje não entra no sistema (é desconectado em qualquer aparelho); consultor/vendedor sai da fila e os leads que chegaram hoje e ele ainda não atendeu vão pros outros. Se ele chegar atrasado, "Desfazer falta" libera o acesso e volta pra fila na hora' : ' pela supervisão' ?>.
-        <?php if ($gestor): ?><strong>Plantão</strong> = quem recebe lead quando ninguém está disponível na fila (fim de expediente).<?php endif; ?></small></p>
+        <?php if ($gestor): ?><strong>Plantão</strong> = vendedor que recebe lead de vendas quando ninguém está disponível. Consultor de compra não tem plantão: lead fora do horário é dividido na abertura da fila.<?php endif; ?></small></p>
 </div>
 
 <?php if ($gestor): ?>
@@ -174,7 +174,7 @@ $registrosMes = $usuarioMesDados ? pontoRegistrosDoMes($usuarioMes, $mes) : [];
                     <a href="/admin/ponto.php?usuario=<?= (int)$u['id'] ?>&amp;mes=<?= e(substr($dia, 0, 7)) ?>#mes"><?= $fm ? '<span class="badge badge-atraso">' . $fm . '</span>' : '<span class="badge">0</span>' ?></a>
                 </td>
                 <td data-label="Plantão">
-                    <?php if (in_array($u['perfil'], ['consultor', 'vendedor', 'avaliador'], true)): ?>
+                    <?php if (in_array($u['perfil'], ['vendedor', 'avaliador'], true)): ?>
                         <?php if ($u['plantao_fim_expediente']): ?><span class="badge">🌙 plantão</span><br><?php endif; ?>
                         <form method="post" class="inline">
                             <?= csrfField() ?><input type="hidden" name="acao" value="definir_plantao"><input type="hidden" name="usuario_id" value="<?= (int)$u['id'] ?>">
