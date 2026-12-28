@@ -1715,6 +1715,7 @@ CREATE TABLE IF NOT EXISTS multas (
     observacao TEXT DEFAULT '',
     criado_por INTEGER REFERENCES usuarios(id),
     resolvida_em DATETIME,
+    notificacao_arquivo TEXT DEFAULT '',  -- foto/PDF da notificação, relativo a UPLOADS_DIR (multas/...)
     created_at DATETIME DEFAULT (datetime('now','localtime')),
     updated_at DATETIME DEFAULT (datetime('now','localtime'))
 );

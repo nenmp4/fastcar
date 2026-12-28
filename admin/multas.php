@@ -19,6 +19,19 @@ $sucesso = '';
 $filtrosMultas = ['abertas' => 'Em aberto', 'prazo7' => '⏳ Indicar até 7 dias', 'fastcar' => '🏢 Fastcar paga',
     'resolvidas' => '✅ Resolvidas', 'todas' => 'Todas'];
 
+// 📄 IA lê a notificação (AJAX, 28/12/2026). Só lê e preenche — nunca registra sozinha.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['acao'] ?? '') === 'ler_notificacao') {
+    header('Content-Type: application/json');
+    if (!$podeAgir) { http_response_code(403); echo json_encode(['ok' => false, 'erro' => 'Seu perfil só acompanha.']); exit; }
+    if (!validateCSRF($_POST['csrf_token'] ?? '')) { echo json_encode(['ok' => false, 'erro' => 'Sessão expirada, recarregue a página.']); exit; }
+    $up = multasSalvarNotificacao($_FILES['notificacao'] ?? []);
+    if (!$up['ok']) { echo json_encode($up); exit; }
+    liberarSessao();
+    $r = multasLerNotificacaoIA($up['arquivo']);
+    echo json_encode(['ok' => true, 'arquivo' => $up['arquivo'], 'multas' => $r['multas'], 'aviso' => $r['erro'] ?? '']);
+    exit;
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $acao = (string)($_POST['acao'] ?? '');
     if (!$podeAgir) {
@@ -33,6 +46,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'prazo_indicacao' => $_POST['prazo_indicacao'] ?? '', 'auto_infracao' => $_POST['auto_infracao'] ?? '',
                 'orgao' => $_POST['orgao'] ?? '', 'descricao' => $_POST['descricao'] ?? '',
                 'valor' => valorMonetario($_POST['valor'] ?? null), 'observacao' => $_POST['observacao'] ?? '',
+                'notificacao_arquivo' => $_POST['notificacao_arquivo'] ?? '',
             ], $meId);
             $m = multasBuscar($idNova);
             auditoriaRegistrar('multa_registrada', $meId, $meNome, 'multa', $idNova,
@@ -43,6 +57,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } catch (RuntimeException $e) {
             $erro = $e->getMessage();
         }
+    } elseif ($acao === 'registrar_lote') {
+        // Várias multas lidas da mesma notificação: registra todas com a mesma placa e o mesmo arquivo.
+        $itens = json_decode((string)($_POST['itens'] ?? ''), true);
+        $placaLote = (string)($_POST['placa'] ?? '');
+        $criadas = [];
+        $falhas = [];
+        foreach (is_array($itens) ? array_slice($itens, 0, 20) : [] as $it) {
+            if (!is_array($it)) continue;
+            try {
+                $idL = multasRegistrar([
+                    'placa' => ($it['placa'] ?? '') !== '' ? $it['placa'] : $placaLote, 'data_infracao' => $it['data_infracao'] ?? '',
+                    'prazo_indicacao' => $it['prazo_indicacao'] ?? '', 'auto_infracao' => $it['auto_infracao'] ?? '',
+                    'orgao' => $it['orgao'] ?? '', 'descricao' => $it['descricao'] ?? '',
+                    'valor' => is_numeric($it['valor'] ?? null) ? (float)$it['valor'] : null,
+                    'notificacao_arquivo' => $_POST['notificacao_arquivo'] ?? '',
+                ], $meId);
+                $criadas[] = $idL;
+                $mL = multasBuscar($idL);
+                auditoriaRegistrar('multa_registrada', $meId, $meNome, 'multa', $idL,
+                    'Multa ' . $mL['placa'] . ' de ' . date('d/m/Y', strtotime($mL['data_infracao'])) . ' (lida da notificação pela IA) — condutor: '
+                    . (MULTAS_CONDUTOR_ROTULO[$mL['condutor_tipo']] ?? '') . ($mL['condutor_nome'] ? ' (' . $mL['condutor_nome'] . ')' : ''));
+            } catch (RuntimeException $e) {
+                $falhas[] = $e->getMessage();
+            }
+        }
+        if ($criadas) {
+            header('Location: /admin/multas.php?' . http_build_query(['f' => 'abertas', 'ok' => count($criadas) . ' multa(s) registrada(s).'
+                . ($falhas ? ' Não registrei: ' . implode(' ', $falhas) : '')]) . '#multa-' . $criadas[0]);
+            exit;
+        }
+        $erro = 'Nenhuma multa registrada. ' . implode(' ', $falhas);
     } elseif ($acao === 'status') {
         $idM = (int)($_POST['multa_id'] ?? 0);
         $status = (string)($_POST['status'] ?? '');
@@ -64,6 +109,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $vendaId = (int)($_POST['venda_id'] ?? 0);
         $multaId = (int)($_POST['multa_id'] ?? 0) ?: null;
         [$anexos, $erroAnexo] = multasLerAnexos($_FILES['anexos'] ?? []);
+        // Notificação já salva na multa vai junto (marcado por padrão no modal).
+        if ($erroAnexo === '' && $multaId && !empty($_POST['incluir_notificacao'])) {
+            $mN = multasBuscar($multaId);
+            if ($mN && multasArquivoNotificacaoValido((string)$mN['notificacao_arquivo'])) {
+                $anexos[] = ['nome' => 'notificacao_multa_' . $multaId . '.' . pathinfo((string)$mN['notificacao_arquivo'], PATHINFO_EXTENSION),
+                    'base64' => base64_encode((string)file_get_contents(UPLOADS_DIR . '/' . $mN['notificacao_arquivo']))];
+            }
+        }
         $r = $erroAnexo !== '' ? ['ok' => false, 'erro' => $erroAnexo]
             : multasEnviarPelaOuvidoria($vendaId, $multaId, (string)($_POST['texto'] ?? ''), $meId,
                 $multaId ? '' : (string)($_POST['placa'] ?? ''), $multaId ? '' : (string)($_POST['data'] ?? ''), $anexos);
@@ -91,11 +144,11 @@ if (isset($_GET['ok'])) $sucesso = mb_substr(clean((string)$_GET['ok']), 0, 200)
 $ouvTel = preg_replace('/\D/', '', (string)($_GET['ouv'] ?? ''));
 $ouvAtiva = function_exists('evolutionConfiguredOuvidoria') && evolutionConfiguredOuvidoria();
 /** Botão que abre o modal de mensagem pela Ouvidoria (só quem pode agir, com venda e telefone). */
-$btnOuvidoria = function (int $vendaId, ?int $multaId, string $nome, string $telefone, string $texto, string $ancora, string $placa = '', string $data = '') use ($podeAgir, $ouvAtiva): string {
+$btnOuvidoria = function (int $vendaId, ?int $multaId, string $nome, string $telefone, string $texto, string $ancora, string $placa = '', string $data = '', bool $temNotif = false) use ($podeAgir, $ouvAtiva): string {
     if (!$podeAgir || $vendaId <= 0 || strlen(preg_replace('/\D/', '', $telefone)) < 10) return '';
     return '<button type="button" class="btn mt-ouv-btn"' . ($ouvAtiva ? '' : ' disabled title="Instância da Ouvidoria não configurada"')
         . ' data-venda="' . $vendaId . '" data-multa="' . (int)$multaId . '" data-nome="' . e($nome) . '" data-tel="' . e($telefone)
-        . '" data-texto="' . e($texto) . '" data-ancora="' . e($ancora) . '" data-placa="' . e($placa) . '" data-data="' . e($data) . '">💬 Enviar pela Ouvidoria</button>';
+        . '" data-texto="' . e($texto) . '" data-ancora="' . e($ancora) . '" data-placa="' . e($placa) . '" data-data="' . e($data) . '" data-notif="' . ($temNotif ? '1' : '') . '">💬 Enviar pela Ouvidoria</button>';
 };
 
 // Consulta rápida (GET, só leitura).
@@ -139,6 +192,10 @@ $classeStatus = ['aberta' => 'badge-atraso', 'recurso' => 'badge-aviso', 'indica
 .mt-acoes button, .mt-acoes .btn { margin-top: 0; }
 .mt-falta { color: var(--vermelho); font-weight: 600; }
 details.mt-mais summary { cursor: pointer; color: var(--azul); }
+.mt-notif { margin-top: 10px; padding: 12px; border: 2px dashed var(--borda); border-radius: var(--raio); }
+.mt-notif-item { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 8px 0; border-top: 1px solid var(--borda); }
+.mt-notif-item div { min-width: 0; overflow-wrap: break-word; flex: 1 1 220px; }
+.mt-notif-item button { margin-top: 0; }
 </style>
 </head>
 <body>
@@ -151,7 +208,7 @@ details.mt-mais summary { cursor: pointer; color: var(--azul); }
 <div class="card mt-consulta">
     <h2>⚡ Consulta rápida — com quem estava o carro?</h2>
     <form method="get" class="mt-linha">
-        <div><label>Placa</label><input type="text" name="placa" value="<?= e($cPlaca) ?>" placeholder="ABC1D23" required autocapitalize="characters"></div>
+        <div><label>Placa</label><input type="text" id="mt-f-placa" name="placa" value="<?= e($cPlaca) ?>" placeholder="ABC1D23" required autocapitalize="characters"></div>
         <div><label>Data da infração</label><input type="date" name="data" value="<?= e($cData) ?>" max="<?= date('Y-m-d') ?>"></div>
         <div class="mt-btn"><button type="submit">🔎 Consultar</button></div>
     </form>
@@ -204,21 +261,35 @@ details.mt-mais summary { cursor: pointer; color: var(--azul); }
 <div class="card" id="registrar">
     <details id="mt-registrar" <?= ($erro && ($_POST['acao'] ?? '') === 'registrar') || ($consulta && $podeAgir && isset($_GET['registrar'])) ? 'open' : '' ?>>
         <summary><strong>➕ Registrar multa</strong></summary>
-        <form method="post" style="margin-top:10px">
+        <div class="mt-notif">
+            <label for="mt-notif-arq">📄 Subir notificação (foto, print ou PDF) — a IA lê e preenche</label>
+            <input type="file" id="mt-notif-arq" accept="image/*,application/pdf">
+            <div id="mt-notif-status"></div>
+            <div id="mt-notif-lista"></div>
+        </div>
+        <form method="post" id="mt-form-registrar" style="margin-top:10px">
             <?= csrfField() ?>
             <input type="hidden" name="acao" value="registrar">
+            <input type="hidden" name="notificacao_arquivo" id="mt-notif-rel" value="<?= e(multasArquivoNotificacaoValido((string)($_POST['notificacao_arquivo'] ?? '')) ? $_POST['notificacao_arquivo'] : '') ?>">
             <div class="grid-2">
                 <div><label>Placa *</label><input type="text" name="placa" required value="<?= e($_POST['placa'] ?? ($consulta ? strtoupper((string)$consulta['placa']) : $cPlaca)) ?>"></div>
-                <div><label>Data da infração *</label><input type="date" name="data_infracao" required max="<?= date('Y-m-d') ?>" value="<?= e($_POST['data_infracao'] ?? ($consultou ? $cData : '')) ?>"></div>
-                <div><label>Prazo pra indicar condutor</label><input type="date" name="prazo_indicacao" value="<?= e($_POST['prazo_indicacao'] ?? '') ?>"></div>
-                <div><label>Valor (R$)</label><input type="text" inputmode="decimal" name="valor" placeholder="195,23" value="<?= e($_POST['valor'] ?? '') ?>"></div>
-                <div><label>Nº do auto de infração</label><input type="text" name="auto_infracao" value="<?= e($_POST['auto_infracao'] ?? '') ?>"></div>
-                <div><label>Órgão autuador</label><input type="text" name="orgao" placeholder="DETRAN-SP, PRF, Prefeitura..." value="<?= e($_POST['orgao'] ?? '') ?>"></div>
+                <div><label>Data da infração *</label><input type="date" id="mt-f-data_infracao" name="data_infracao" required max="<?= date('Y-m-d') ?>" value="<?= e($_POST['data_infracao'] ?? ($consultou ? $cData : '')) ?>"></div>
+                <div><label>Prazo pra indicar condutor</label><input type="date" id="mt-f-prazo_indicacao" name="prazo_indicacao" value="<?= e($_POST['prazo_indicacao'] ?? '') ?>"></div>
+                <div><label>Valor (R$)</label><input type="text" inputmode="decimal" id="mt-f-valor" name="valor" placeholder="195,23" value="<?= e($_POST['valor'] ?? '') ?>"></div>
+                <div><label>Nº do auto de infração</label><input type="text" id="mt-f-auto_infracao" name="auto_infracao" value="<?= e($_POST['auto_infracao'] ?? '') ?>"></div>
+                <div><label>Órgão autuador</label><input type="text" id="mt-f-orgao" name="orgao" placeholder="DETRAN-SP, PRF, Prefeitura..." value="<?= e($_POST['orgao'] ?? '') ?>"></div>
             </div>
-            <label>Infração</label><input type="text" name="descricao" placeholder="Ex: excesso de velocidade até 20%" value="<?= e($_POST['descricao'] ?? '') ?>">
+            <label>Infração</label><input type="text" id="mt-f-descricao" name="descricao" placeholder="Ex: excesso de velocidade até 20%" value="<?= e($_POST['descricao'] ?? '') ?>">
             <label>Observação</label><input type="text" name="observacao" value="<?= e($_POST['observacao'] ?? '') ?>">
             <button type="submit">💾 Registrar</button>
             <small>O condutor (com quem o carro estava no dia) é calculado na hora de registrar.</small>
+        </form>
+        <form method="post" id="mt-form-lote" style="display:none">
+            <?= csrfField() ?>
+            <input type="hidden" name="acao" value="registrar_lote">
+            <input type="hidden" name="itens" id="mt-lote-itens">
+            <input type="hidden" name="placa" id="mt-lote-placa">
+            <input type="hidden" name="notificacao_arquivo" id="mt-lote-rel">
         </form>
     </details>
 </div>
@@ -248,7 +319,8 @@ details.mt-mais summary { cursor: pointer; color: var(--azul); }
                 <td><strong><?= e(trim(($m['veiculo_marca'] ?? '') . ' ' . ($m['veiculo_modelo'] ?? '')) ?: 'Placa fora do sistema') ?></strong><br><small><?= e($m['placa']) ?></small></td>
                 <td><?= date('d/m/Y', strtotime($m['data_infracao'])) ?><?= $m['valor'] !== null ? ' · ' . multasMoeda((float)$m['valor']) : '' ?>
                     <?php if ($m['descricao']): ?><br><small><?= e($m['descricao']) ?></small><?php endif; ?>
-                    <?php if ($m['auto_infracao']): ?><br><small>Auto <?= e($m['auto_infracao']) ?><?= $m['orgao'] ? ' · ' . e($m['orgao']) : '' ?></small><?php endif; ?></td>
+                    <?php if ($m['auto_infracao']): ?><br><small>Auto <?= e($m['auto_infracao']) ?><?= $m['orgao'] ? ' · ' . e($m['orgao']) : '' ?></small><?php endif; ?>
+                    <?php if (!empty($m['notificacao_arquivo'])): ?><br><a href="/admin/ver_notificacao_multa.php?id=<?= (int)$m['id'] ?>" target="_blank" rel="noopener">📄 Notificação</a><?php endif; ?></td>
                 <td><?= e($m['condutor_nome'] ?: '—') ?><br><small><?= e(MULTAS_CONDUTOR_ROTULO[$m['condutor_tipo']] ?? $m['condutor_tipo']) ?>
                     <?php if ($m['condutor_tipo'] === 'comprador'): ?> · CNH <?= $cnhOkM ? '✅' : '<span class="mt-falta">⚠️ falta</span>' ?><?php endif; ?></small></td>
                 <td><?= $m['prazo_indicacao'] ? date('d/m/Y', strtotime($m['prazo_indicacao'])) : '—' ?>
@@ -262,7 +334,7 @@ details.mt-mais summary { cursor: pointer; color: var(--azul); }
                         <?php if (!$cnhOkM && ($wa = multasLinkPedirCnh($m + ['comprador_nome' => $m['condutor_nome']]))): ?><a class="btn" href="<?= e($wa) ?>" target="_blank" rel="noopener">💬 Pedir CNH</a><?php endif; ?>
                         <?= $btnOuvidoria((int)$m['venda_id'], (int)$m['id'], (string)$m['condutor_nome'], (string)$m['comprador_telefone'],
                             multasTextoMensagemCondutor((string)$m['condutor_nome'], trim(($m['veiculo_marca'] ?? '') . ' ' . ($m['veiculo_modelo'] ?? '')), (string)$m['placa'], $cnhOkM, $m),
-                            '/admin/multas.php?' . http_build_query(['f' => $filtro, 'q' => $q]) . '#multa-' . (int)$m['id']) ?>
+                            '/admin/multas.php?' . http_build_query(['f' => $filtro, 'q' => $q]) . '#multa-' . (int)$m['id'], '', '', !empty($m['notificacao_arquivo'])) ?>
                     <?php endif; ?>
                     <?php if ($podeAgir && $m['status'] === 'aberta' && $m['condutor_tipo'] === 'comprador'): ?>
                         <form method="post" onsubmit="return confirmarAcao(this, 'O cliente aceitou a indicação de condutor? A multa vai pra Resolvidas.')">
@@ -335,6 +407,64 @@ details.mt-mais summary { cursor: pointer; color: var(--azul); }
     </table>
 </div>
 <?php if ($podeAgir): ?>
+<script>
+(function () {
+    var arq = document.getElementById('mt-notif-arq');
+    if (!arq) return;
+    var st = document.getElementById('mt-notif-status'), lista = document.getElementById('mt-notif-lista');
+    var csrf = document.querySelector('#mt-form-registrar input[name=csrf_token]').value;
+    function esc(t) { var d = document.createElement('div'); d.textContent = t == null ? '' : String(t); return d.innerHTML; }
+    function br(d) { return d ? d.split('-').reverse().join('/') : ''; }
+    function moeda(v) { return v == null ? '' : v.toFixed(2).replace('.', ','); }
+    function preencher(m) {
+        var set = function (n, v) { var el = document.getElementById('mt-f-' + n); if (el && v) el.value = v; };
+        set('placa', m.placa); set('data_infracao', m.data_infracao); set('prazo_indicacao', m.prazo_indicacao);
+        set('valor', moeda(m.valor)); set('auto_infracao', m.auto_infracao); set('orgao', m.orgao);
+        set('descricao', m.descricao + (m.hora ? ' (' + m.hora + ')' : ''));
+        document.getElementById('mt-f-descricao').scrollIntoView({behavior: 'smooth', block: 'center'});
+    }
+    arq.addEventListener('change', function () {
+        if (!arq.files.length) return;
+        var fd = new FormData();
+        fd.append('acao', 'ler_notificacao'); fd.append('csrf_token', csrf); fd.append('notificacao', arq.files[0]);
+        st.textContent = '⏳ A IA está lendo a notificação...'; lista.innerHTML = '';
+        fetch('/admin/multas.php', {method: 'POST', body: fd, credentials: 'same-origin'})
+            .then(function (r) { return r.json(); })
+            .then(function (j) {
+                if (!j.ok) { st.textContent = '❌ ' + (j.erro || 'Não deu pra ler.'); return; }
+                document.getElementById('mt-notif-rel').value = j.arquivo;
+                document.getElementById('mt-lote-rel').value = j.arquivo;
+                var ms = j.multas || [];
+                if (!ms.length) { st.textContent = '⚠️ ' + (j.aviso || 'Nada encontrado.') + ' O arquivo fica salvo junto da multa.'; return; }
+                if (ms.length === 1) { preencher(ms[0]); st.textContent = '✅ A IA preencheu os campos — confira e clique em Registrar.'; return; }
+                st.textContent = '✅ A IA achou ' + ms.length + ' multas. Registre todas de uma vez ou preencha uma por uma.';
+                var h = '';
+                ms.forEach(function (m, i) {
+                    h += '<div class="mt-notif-item"><div><strong>' + esc(m.descricao || 'Multa') + '</strong><br><small>'
+                        + esc(br(m.data_infracao) || 'sem data') + (m.hora ? ' ' + esc(m.hora) : '') + (m.auto_infracao ? ' · Auto ' + esc(m.auto_infracao) : '')
+                        + (m.valor != null ? ' · R$ ' + esc(moeda(m.valor)) : '') + (m.placa ? ' · ' + esc(m.placa) : '') + '</small></div>'
+                        + '<button type="button" class="btn" data-i="' + i + '">✏️ Preencher</button></div>';
+                });
+                h += '<button type="button" id="mt-lote-btn">➕ Registrar as ' + ms.length + ' multas</button>';
+                lista.innerHTML = h;
+                lista.querySelectorAll('button[data-i]').forEach(function (b) { b.addEventListener('click', function () { preencher(ms[+b.dataset.i]); }); });
+                document.getElementById('mt-lote-btn').addEventListener('click', function () {
+                    var placa = document.getElementById('mt-f-placa').value.trim();
+                    var semPlaca = ms.some(function (m) { return !m.placa; });
+                    if (semPlaca && placa.replace(/[^A-Za-z0-9]/g, '').length < 7) { alert('Preencha a placa no formulário (a notificação não mostra a placa de todas).'); return; }
+                    document.getElementById('mt-lote-itens').value = JSON.stringify(ms);
+                    document.getElementById('mt-lote-placa').value = placa;
+                    var f = document.getElementById('mt-form-lote'), msg = 'Registrar as ' + ms.length + ' multas na placa ' + (placa || 'da notificação') + '?';
+                    f.onsubmit = function () { return confirmarAcao(f, msg); };
+                    f.requestSubmit();
+                });
+            })
+            .catch(function (e) { console.error(e); st.textContent = '❌ Falha ao enviar o arquivo. Tente de novo.'; });
+    });
+})();
+</script>
+<?php endif; ?>
+<?php if ($podeAgir): ?>
 <dialog id="mt-ouv-modal" class="modal-lancamento">
     <form method="post" enctype="multipart/form-data">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.5rem">
@@ -352,6 +482,7 @@ details.mt-mais summary { cursor: pointer; color: var(--azul); }
         <label>Mensagem (confira antes de enviar)</label>
         <textarea name="texto" id="mt-ouv-texto" rows="7" maxlength="2000" required style="width:100%"></textarea>
         <label>📎 Notificação da multa (foto ou PDF — pode escolher várias)</label>
+        <label id="mt-ouv-notif-box" style="display:none;font-weight:400"><input type="checkbox" name="incluir_notificacao" id="mt-ouv-notif" value="1" checked> 📄 Mandar a notificação já salva nessa multa</label>
         <input type="file" name="anexos[]" id="mt-ouv-anexos" multiple accept="image/*,.pdf,.doc,.docx">
         <p><small id="mt-ouv-anexos-info">Opcional. Até <?= MULTAS_ANEXOS_MAX ?> arquivos, cada um vai numa mensagem depois do texto.</small></p>
         <p><small>Sai pelo número da Ouvidoria, assinada "Vitória (Ouvidoria)". A resposta do cliente cai na caixa da Ouvidoria.</small></p>
@@ -372,6 +503,8 @@ details.mt-mais summary { cursor: pointer; color: var(--azul); }
         document.getElementById('mt-ouv-voltar').value = b.dataset.ancora || '';
         document.getElementById('mt-ouv-placa').value = b.dataset.placa || '';
         document.getElementById('mt-ouv-data').value = b.dataset.data || '';
+        document.getElementById('mt-ouv-notif-box').style.display = b.dataset.notif ? '' : 'none';
+        document.getElementById('mt-ouv-notif').checked = !!b.dataset.notif;
         document.getElementById('mt-ouv-aviso').style.display = (b.dataset.multa && b.dataset.multa !== '0') ? 'none' : '';
         document.getElementById('mt-ouv-para').textContent = (b.dataset.nome || 'Condutor') + ' · ' + b.dataset.tel;
         document.getElementById('mt-ouv-texto').value = b.dataset.texto || '';

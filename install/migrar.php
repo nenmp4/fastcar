@@ -2828,4 +2828,13 @@ try {
 } catch (Throwable $e) {
     echo "❌ multas: {$e->getMessage()}\n";
 }
+// 28/12/2026 — foto/PDF da notificação (lida pela IA no "Registrar multa").
+try {
+    if (!colunaExiste($db, 'multas', 'notificacao_arquivo')) {
+        $db->exec("ALTER TABLE multas ADD COLUMN notificacao_arquivo TEXT DEFAULT ''");
+        echo "✅ multas.notificacao_arquivo: adicionada\n";
+    } else echo "ℹ️  multas.notificacao_arquivo: já existia\n";
+} catch (Throwable $e) {
+    echo "❌ multas.notificacao_arquivo: {$e->getMessage()}\n";
+}
 

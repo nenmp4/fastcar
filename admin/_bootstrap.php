@@ -232,7 +232,7 @@ if (($_SESSION['admin_perfil'] ?? '') === 'avaliador') {
 // de compra (ver_documento.php/ver_contrato.php); Multas imprime o
 // formulário de indicação de condutor (indicacao_condutor.php).
 foreach (['quitacao' => ['quitacao.php', 'ver_documento.php', 'ver_contrato.php'],
-          'multas'   => ['multas.php', 'indicacao_condutor.php', 'ver_documento_venda.php']] as $perfilDep => $paginasDep) {
+          'multas'   => ['multas.php', 'indicacao_condutor.php', 'ver_documento_venda.php', 'ver_notificacao_multa.php']] as $perfilDep => $paginasDep) {
     if (($_SESSION['admin_perfil'] ?? '') !== $perfilDep) continue;
     $permitidasDep = array_merge($paginasDep, ['ponto.php', 'meu_perfil.php', 'logout.php', 'parar_impersonar.php',
         'notificacoes.php', 'zapi_status_ajax.php']);

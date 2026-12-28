@@ -69,6 +69,12 @@ function multasRegistrar(array $d, int $usuarioId): int {
     $dtPrazo = $prazo !== '' ? DateTime::createFromFormat('Y-m-d', $prazo) : null;
     if ($prazo !== '' && (!$dtPrazo || $dtPrazo->format('Y-m-d') !== $prazo)) throw new RuntimeException('Prazo de indicação inválido.');
 
+    $auto = trim(clean((string)($d['auto_infracao'] ?? '')));
+    if ($auto !== '') {
+        $st = getDB()->prepare("SELECT id FROM multas WHERE auto_infracao = ? AND status != 'cancelada' LIMIT 1");
+        $st->execute([$auto]);
+        if ($ja = (int)$st->fetchColumn()) throw new RuntimeException("A multa do auto {$auto} já está registrada (#{$ja}).");
+    }
     $c = ouvidoriaComQuemEstaCarro($placa, $data);
     getDB()->prepare("INSERT INTO multas (placa, oportunidade_id, venda_id, data_infracao, auto_infracao, orgao, descricao, valor,
             prazo_indicacao, condutor_tipo, condutor_nome, status, observacao, criado_por)
@@ -79,7 +85,12 @@ function multasRegistrar(array $d, int $usuarioId): int {
             trim(clean((string)($d['descricao'] ?? ''))), $d['valor'] ?? null, $prazo !== '' ? $prazo : null,
             (string)($c['com'] ?? ''), (string)($c['nome'] ?? ''), trim(clean((string)($d['observacao'] ?? ''))), $usuarioId ?: null,
         ]);
-    return (int)getDB()->lastInsertId();
+    $id = (int)getDB()->lastInsertId();
+    $arq = (string)($d['notificacao_arquivo'] ?? '');
+    if ($arq !== '' && multasArquivoNotificacaoValido($arq)) {
+        getDB()->prepare("UPDATE multas SET notificacao_arquivo = ? WHERE id = ?")->execute([$arq, $id]);
+    }
+    return $id;
 }
 
 function multasBuscar(int $id): ?array {
@@ -316,4 +327,83 @@ function multasEnviarPelaOuvidoria(int $vendaId, ?int $multaId, string $texto, i
         'Mensagem pro condutor pela Ouvidoria (' . $tel . ')' . ($multaId ? " — multa #{$multaId}" : '')
         . ($anexos ? " — anexos: {$anexosOk}/" . count($anexos) : '') . ': ' . mb_substr($texto, 0, 300));
     return ['ok' => true, 'telefone' => $tel, 'multa_id' => $multaId, 'anexos_ok' => $anexosOk, 'anexos_falha' => $anexosFalha];
+}
+
+
+/* ---------------------------------------------------------------------------
+ * 📄 Notificação da multa lida pela IA (28/12/2026, "aqui surge botão para
+ * subir" / "IA ler imagem" — print do app do Detran com 2 multas). Foto ou PDF
+ * sobe no "Registrar multa", a IA devolve a lista de multas que achou e preenche
+ * o formulário (uma) ou oferece registrar todas. Nunca registra sozinha: quem
+ * confere e clica é a pessoa. Arquivo fica em UPLOADS_DIR/multas/ e só abre por
+ * admin/ver_notificacao_multa.php (login + perfil).
+ * ------------------------------------------------------------------------- */
+const MULTAS_NOTIF_MIMES = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp', 'application/pdf' => 'pdf'];
+const MULTAS_NOTIF_MAX_BYTES = 15 * 1024 * 1024;
+
+function multasArquivoNotificacaoValido(string $rel): bool {
+    return (bool)preg_match('~^multas/[a-f0-9]{32}\.(jpg|png|webp|pdf)$~', $rel) && is_file(UPLOADS_DIR . '/' . $rel);
+}
+
+/** Salva o upload ($_FILES['x']). Devolve ['ok', 'arquivo' (relativo), 'mime', 'erro']. */
+function multasSalvarNotificacao(array $f): array {
+    if (($f['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || !is_uploaded_file((string)($f['tmp_name'] ?? ''))) {
+        return ['ok' => false, 'erro' => 'Não recebi o arquivo (escolha uma foto ou PDF de até 15MB).'];
+    }
+    if ((int)$f['size'] > MULTAS_NOTIF_MAX_BYTES) return ['ok' => false, 'erro' => 'Arquivo maior que 15MB.'];
+    $mime = (string)(new finfo(FILEINFO_MIME_TYPE))->file((string)$f['tmp_name']);
+    if (!isset(MULTAS_NOTIF_MIMES[$mime])) return ['ok' => false, 'erro' => 'Envie foto (JPG/PNG/WEBP) ou PDF.'];
+    $dir = UPLOADS_DIR . '/multas';
+    if (!is_dir($dir)) @mkdir($dir, 0775, true);
+    $rel = 'multas/' . bin2hex(random_bytes(16)) . '.' . MULTAS_NOTIF_MIMES[$mime];
+    if (!move_uploaded_file((string)$f['tmp_name'], UPLOADS_DIR . '/' . $rel)) return ['ok' => false, 'erro' => 'Não deu pra salvar o arquivo.'];
+    return ['ok' => true, 'arquivo' => $rel, 'mime' => $mime];
+}
+
+function multasNotificacaoPrompt(): string {
+    return "Esta é uma foto/print ou PDF de notificação ou lista de multas de trânsito do Brasil (Detran, Senatran, PRF, prefeitura). "
+        . "Liste TODAS as multas que aparecem. Responda SÓ com JSON, sem texto fora: "
+        . "{\"multas\":[{\"data_infracao\":\"AAAA-MM-DD\" ou null,\"hora\":\"HH:MM\" ou null,\"auto_infracao\":\"texto\" ou null,"
+        . "\"descricao\":\"infração em poucas palavras\" ou null,\"valor\":número ou null,\"orgao\":\"órgão autuador\" ou null,"
+        . "\"placa\":\"ABC1D23\" ou null,\"prazo_indicacao\":\"AAAA-MM-DD\" ou null}]}. "
+        . "Regras: nunca invente — campo que não está legível fica null. \"valor\" em reais como número (ex: 130.16). "
+        . "\"prazo_indicacao\" só se aparecer a data limite pra indicar o condutor (não confunda com vencimento do boleto). "
+        . "Se não for notificação de multa, responda {\"multas\":[]}.";
+}
+
+/** IA lê a notificação salva. Devolve ['ok', 'multas' => [...], 'erro']. */
+function multasLerNotificacaoIA(string $rel): array {
+    if (!multasArquivoNotificacaoValido($rel)) return ['ok' => false, 'erro' => 'Arquivo inválido.', 'multas' => []];
+    require_once __DIR__ . '/extracao_documentos.php'; // gemini + fallback GPT pra foto
+    $conteudo = (string)file_get_contents(UPLOADS_DIR . '/' . $rel);
+    $mime = (string)(new finfo(FILEINFO_MIME_TYPE))->buffer($conteudo);
+    $prompt = multasNotificacaoPrompt();
+    $resp = '';
+    $key = getConfig('gemini_api_key') ?: '';
+    if ($key && function_exists('geminiCallComMidia')) {
+        $resp = geminiCallComMidia($prompt, $mime, base64_encode($conteudo), $key, getConfig('gemini_model') ?: 'gemini-3.5-flash-lite', 1500, 0.1, 45);
+    }
+    if ($resp === '' && function_exists('_extrairDocumentoOpenAIImagem')) {
+        $resp = _extrairDocumentoOpenAIImagem($prompt, ['mime' => $mime, 'content' => $conteudo]);
+    }
+    if ($resp === '') return ['ok' => false, 'erro' => 'A IA não respondeu agora — preencha à mão (o arquivo fica salvo junto da multa).', 'multas' => []];
+    $limpo = preg_replace('/```(?:json)?/i', '', $resp);
+    preg_match('/\{[\s\S]*\}/', $limpo, $mm);
+    $dados = json_decode(preg_replace('/,(\s*[}\]])/', '$1', trim($mm[0] ?? '')), true);
+    $lista = [];
+    foreach ((array)($dados['multas'] ?? []) as $x) {
+        if (!is_array($x)) continue;
+        $dt = fn($v) => is_string($v) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) && checkdate((int)substr($v, 5, 2), (int)substr($v, 8, 2), (int)substr($v, 0, 4)) ? $v : '';
+        $txt = fn($v, $n) => is_scalar($v) ? mb_substr(trim(strip_tags((string)$v)), 0, $n) : '';
+        $valor = is_numeric($x['valor'] ?? null) ? round((float)$x['valor'], 2) : null;
+        $item = [
+            'data_infracao' => $dt($x['data_infracao'] ?? null), 'hora' => preg_match('/^\d{1,2}:\d{2}$/', (string)($x['hora'] ?? '')) ? (string)$x['hora'] : '',
+            'auto_infracao' => $txt($x['auto_infracao'] ?? '', 40), 'descricao' => $txt($x['descricao'] ?? '', 200),
+            'valor' => $valor !== null && $valor > 0 && $valor < 100000 ? $valor : null, 'orgao' => $txt($x['orgao'] ?? '', 80),
+            'placa' => multasNormalizarPlaca($txt($x['placa'] ?? '', 10)), 'prazo_indicacao' => $dt($x['prazo_indicacao'] ?? null),
+        ];
+        if ($item['data_infracao'] > date('Y-m-d')) $item['data_infracao'] = '';
+        if ($item['data_infracao'] || $item['auto_infracao'] || $item['valor'] !== null) $lista[] = $item;
+    }
+    return ['ok' => true, 'multas' => array_slice($lista, 0, 20), 'erro' => $lista ? '' : 'A IA não achou multa nesse arquivo — confira ou preencha à mão.'];
 }
