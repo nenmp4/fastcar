@@ -681,6 +681,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 setConfig('ia_qualificacao_horario_fechamento', $fechamento);
                 $sucesso = "Horário da IA de qualificação salvo: responde das {$abertura} às {$fechamento}, todo dia.";
             }
+        } elseif ($acao === 'salvar_ia_max_simultaneos') {
+            // 28/12/2026 — "Adiar IA no pico", ver iaOcuparVagaWebhook().
+            $n = max(0, min(20, (int)($_POST['ia_webhook_max_simultaneos'] ?? 6)));
+            setConfig('ia_webhook_max_simultaneos', (string)$n);
+            $sucesso = $n === 0
+                ? 'Limite desligado: toda mensagem roda a IA na hora, mesmo no pico.'
+                : "Até {$n} mensagens rodam a IA ao mesmo tempo; o resto é respondido em 1–3 min pela rotina de resgate.";
         } elseif ($acao === 'salvar_reciclar_perdidos_quentes') {
             $ligar = !empty($_POST['leads_reciclar_perdidos_quentes']);
             setConfig('leads_reciclar_perdidos_quentes', $ligar ? '1' : '0');
@@ -2226,6 +2233,18 @@ document.addEventListener('DOMContentLoaded', function () {
            avisando o horário e espera reabrir) — reduz o padrão "bot respondendo 24h" logo depois de um bloqueio real
            do número. Nunca bloqueia resposta de consultor pelo WhatsApp Box, só a qualificação automática. Janela
            própria, de propósito mais larga que a da fila acima.</small>
+    </form>
+
+    <form method="post" class="inline" style="margin-bottom:12px">
+        <?= csrfField() ?>
+        <input type="hidden" name="acao" value="salvar_ia_max_simultaneos">
+        <label>IA responde até</label>
+        <?php $iaMaxCfg = (string)(getConfig('ia_webhook_max_simultaneos') ?? ''); ?>
+        <input type="number" inputmode="numeric" min="0" max="20" name="ia_webhook_max_simultaneos" value="<?= e($iaMaxCfg === '' ? '6' : $iaMaxCfg) ?>" style="width:80px;display:inline-block">
+        <label>mensagens ao mesmo tempo</label>
+        <button type="submit" style="margin-top:0">Salvar</button>
+        <small style="display:block;color:#666">Quando chegam muitos leads juntos, passando desse número a mensagem fica salva e a IA
+           responde em 1–3 min (rotina de resgate, a cada 2 min) — assim o sistema não trava pra equipe. 0 = sem limite.</small>
     </form>
 
     <form method="post" class="inline" style="margin-bottom:12px">

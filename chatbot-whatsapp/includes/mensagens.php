@@ -647,11 +647,40 @@ function iaDecisaoTexto(string $codigo): string {
         'etapa_humana' => '👤 Não respondeu: lead já está com consultor (etapa fora da qualificação)',
         'fora_horario' => '🌙 Não respondeu: fora do horário da IA (Configurações → Fila)',
         'debounce' => '⏳ Juntou com a mensagem seguinte do cliente (responde na próxima)',
+        'adiada_pico' => '⏳ Muitas mensagens ao mesmo tempo — a IA responde em 1–3 min (rotina de resgate)',
         'midia' => '📎 Mídia não interpretada — mandou o aviso pedindo texto/áudio',
         'ia_sem_resposta' => '❌ Não respondeu: a IA (Gemini/OpenAI) não devolveu resposta — confira chave/créditos em Configurações → IA',
         'envio_falhou' => '❌ IA gerou a resposta mas o envio pelo WhatsApp falhou',
         'erro' => '❌ Erro ao processar a IA',
     ][$codigo] ?? $codigo;
+}
+
+/**
+ * 28/12/2026 — "Adiar IA no pico". Cada mensagem prende um processo do
+ * servidor (espera de 4s + IA) e numa rajada de leads os processos acabam e as
+ * telas do CRM ficam esperando. Só N mensagens rodam a IA ao mesmo tempo no
+ * webhook (vagas = travas de arquivo, liberadas sozinhas quando o processo
+ * termina); sem vaga, a mensagem já está salva e a IA responde pela rotina de
+ * resgate (cron/ia_resgate.php, a cada 2 min). Só vale no webhook (HTTP).
+ * Vagas: config.ia_webhook_max_simultaneos (padrão 6, 0 = sem limite).
+ * Devolve o handle da vaga (manter vivo até o fim), true se não há limite, ou
+ * null se está tudo ocupado.
+ */
+function iaOcuparVagaWebhook() {
+    if (PHP_SAPI === 'cli') return true;
+    $cfg = (string)(getConfig('ia_webhook_max_simultaneos') ?? '');
+    $max = $cfg === '' ? 6 : (int)$cfg;
+    if ($max <= 0) return true;
+    $dir = dirname(__DIR__, 2) . '/storage/cache/ia_vagas';
+    if (!is_dir($dir)) @mkdir($dir, 0775, true);
+    for ($i = 1; $i <= $max; $i++) {
+        $h = @fopen($dir . '/vaga_' . $i . '.lock', 'c');
+        if (!$h) continue;
+        if (flock($h, LOCK_EX | LOCK_NB)) return $h;
+        fclose($h);
+    }
+    // Pasta sem permissão de escrita: nunca deixa de responder por isso.
+    return is_writable($dir) ? null : true;
 }
 
 /**
@@ -677,10 +706,10 @@ function iaResgatarMensagensSemResposta(int $limite = 10, ?callable $log = null)
         )
         WHERE o.etapa IN ('whatsapp', 'qualificacao_ia')
           AND m.direcao = 'in' AND m.tipo = 'text'
-          AND m.created_at <= datetime('now', 'localtime', '-3 minutes')
+          AND m.created_at <= datetime('now', 'localtime', '-1 minutes')
           AND m.created_at >= datetime('now', 'localtime', '-6 hours')
         ORDER BY m.id ASC
-        LIMIT 50
+        LIMIT 150
     ")->fetchAll();
 
     $feitos = 0;
@@ -696,7 +725,11 @@ function iaResgatarMensagensSemResposta(int $limite = 10, ?callable $log = null)
         $stOut->execute([$tel, (int)$r['msg_id']]);
         if ($stOut->fetchColumn()) continue;
         $dec = iaUltimaDecisao($tel);
-        if ($dec && strtotime($dec['quando']) >= strtotime((string)$r['created_at'])) continue;
+        $adiada = $dec && $dec['codigo'] === 'adiada_pico';
+        // Adiada no pico: responde já (1 min). Demais: espera 3 min (o webhook
+        // ainda pode estar processando).
+        if (!$adiada && strtotime((string)$r['created_at']) > time() - 180) continue;
+        if (!$adiada && $dec && strtotime($dec['quando']) >= strtotime((string)$r['created_at'])) continue;
 
         setConfig($chave, date('Y-m-d H:i:s'));
         try {
@@ -1159,10 +1192,15 @@ function processarMensagemZapi(array $payload, ?array $instancia = null): array 
                     if ($primeiraMensagem) {
                         mudarEtapa($oportunidade['oportunidade_id'], 'qualificacao_ia', null, 'IA iniciou qualificação');
                     }
+                    // Pico de mensagens: sem vaga, deixa pra rotina de resgate
+                    // (ver iaOcuparVagaWebhook) — mensagem já está salva.
+                    $vagaIa = iaOcuparVagaWebhook();
                     // Debounce (ver aguardarSilencioOuAbortar) — se chegar mensagem
                     // mais nova desse telefone enquanto essa dorme, aborta: a mais
                     // nova vai responder pelas duas juntas.
-                    if (!aguardarSilencioOuAbortar($phone, $idMensagemRecebida)) {
+                    if ($vagaIa === null) {
+                        iaRegistrarDecisao($phone, 'adiada_pico');
+                    } elseif (!aguardarSilencioOuAbortar($phone, $idMensagemRecebida)) {
                         iaRegistrarDecisao($phone, 'debounce');
                     } else {
                         try {

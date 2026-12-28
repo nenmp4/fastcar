@@ -21,7 +21,7 @@ function log_resgate(string $msg): void {
 $lock = fopen(ROOT . '/storage/ia_resgate.lock', 'c');
 if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) exit;
 
-$n = iaResgatarMensagensSemResposta(10, 'log_resgate');
+$n = iaResgatarMensagensSemResposta(30, 'log_resgate');
 if ($n > 0) log_resgate("{$n} mensagem(ns) sem resposta respondida(s).");
 
 flock($lock, LOCK_UN);
