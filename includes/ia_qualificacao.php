@@ -705,8 +705,23 @@ function iaProcessarTurno(int $oportunidadeId, string $telefone, ?string $canalO
         if (!empty($r['ok'])) return $resultado;
     }
 
+    // 28/12/2026 — "leads estão sendo encerrados sozinhos": a IA nunca mais
+    // encerra o lead. Quando acha que está sem perfil, passa pro consultor
+    // (crm_preenchido) com o motivo no resumo — quem encerra é sempre humano.
     if (!empty($dados['sem_perfil'])) {
-        marcarPerdida($oportunidadeId, (string)($dados['motivo_sem_perfil'] ?: 'IA identificou sem perfil de compra na qualificação'), null, true);
+        $db = getDB();
+        $stmt = $db->prepare("SELECT etapa FROM oportunidades WHERE id = ?");
+        $stmt->execute([$oportunidadeId]);
+        $etapaAtual = $stmt->fetchColumn();
+        if (in_array($etapaAtual, ['whatsapp', 'qualificacao_ia'], true)) {
+            $motivo = trim((string)($dados['motivo_sem_perfil'] ?? '')) ?: 'sem perfil de compra';
+            $resumo = iaGerarResumo($telefone);
+            $resumoFinal = ($resumo !== '' ? $resumo . "\n\n" : '')
+                . '⚠️ A IA acha que este lead está SEM PERFIL: ' . $motivo . ' — confira e encerre se for o caso.';
+            $db->prepare("UPDATE oportunidades SET resumo_ia = ? WHERE id = ?")->execute([$resumoFinal, $oportunidadeId]);
+            mudarEtapa($oportunidadeId, 'crm_preenchido', null, 'IA acha que está sem perfil (' . mb_substr($motivo, 0, 200) . ') — encaminhado pro consultor decidir');
+            notificarConsultorLeadQualificado($oportunidadeId, 'IA acha que está sem perfil');
+        }
         $resultado['sem_perfil'] = true;
         return $resultado;
     }

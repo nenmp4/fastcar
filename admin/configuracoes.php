@@ -681,12 +681,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 setConfig('ia_qualificacao_horario_fechamento', $fechamento);
                 $sucesso = "Horário da IA de qualificação salvo: responde das {$abertura} às {$fechamento}, todo dia.";
             }
-        } elseif ($acao === 'salvar_encerramento_automatico_leads') {
-            $ligar = !empty($_POST['leads_encerramento_automatico']);
-            setConfig('leads_encerramento_automatico', $ligar ? '1' : '0');
-            $sucesso = $ligar
-                ? 'Encerramento automático ligado: lead mudo há mais de ' . LEADS_DIAS_SILENCIO_ENCERRAR . ' dias vira "perdido" no cron das 6h.'
-                : 'Encerramento automático desligado: nenhum lead é encerrado sozinho por silêncio.';
         } elseif ($acao === 'salvar_reciclar_perdidos_quentes') {
             $ligar = !empty($_POST['leads_reciclar_perdidos_quentes']);
             setConfig('leads_reciclar_perdidos_quentes', $ligar ? '1' : '0');
@@ -2273,19 +2267,7 @@ document.addEventListener('DOMContentLoaded', function () {
         <button type="submit" style="margin-top:0">📨 Enviar lembrete agora (teste)</button>
     </form>
 
-    <form method="post" class="inline" style="margin-bottom:12px">
-        <?= csrfField() ?>
-        <input type="hidden" name="acao" value="salvar_encerramento_automatico_leads">
-        <label style="display:inline-flex;align-items:center;gap:6px;min-height:44px">
-            <input type="checkbox" name="leads_encerramento_automatico" value="1" <?= encerramentoAutomaticoLeadsAtivo() ? 'checked' : '' ?>>
-            Encerrar sozinho lead que não responde há mais de <?= LEADS_DIAS_SILENCIO_ENCERRAR ?> dias
-        </label>
-        <button type="submit" style="margin-top:0">Salvar</button>
-        <small style="display:block;color:#666">Status: <strong><?= encerramentoAutomaticoLeadsAtivo() ? '✅ ligado' : '⏸️ desligado' ?></strong>.
-           Ligado, o cron das 6h (<code>cron/leads_sem_resposta.php</code>) marca como "perdido" o lead ainda em
-           WhatsApp/Qualificação IA sem nenhuma resposta do cliente há mais de <?= LEADS_DIAS_SILENCIO_ENCERRAR ?> dias.
-           Desligado, nada é encerrado sozinho — só manualmente.</small>
-    </form>
+    <p style="margin:0 0 12px;color:#666;font-size:14px">🔒 O sistema nunca encerra lead sozinho — nem por silêncio do cliente nem pela IA. Quando a IA acha que o lead está sem perfil, ele vai pro consultor com o motivo no resumo, e quem encerra é sempre uma pessoa.</p>
 
     <form method="post" class="inline" style="margin-bottom:12px">
         <?= csrfField() ?>

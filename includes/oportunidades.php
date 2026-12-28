@@ -1549,7 +1549,9 @@ const LEADS_DIAS_SILENCIO_ENCERRAR = 7;
  * Configurações → Fila. Nasce DESLIGADO (config nunca salva = desligado).
  */
 function encerramentoAutomaticoLeadsAtivo(): bool {
-    return getConfig('leads_encerramento_automatico') === '1';
+    // 28/12/2026 — "leads estão sendo encerrados sozinhos": desligado de vez.
+    // Lead só é encerrado por uma pessoa; a opção saiu de Configurações.
+    return false;
 }
 
 function encerrarLeadsSemResposta(): array {
