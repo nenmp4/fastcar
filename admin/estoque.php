@@ -225,8 +225,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['acao'] ?? '') === 'salvar_
         $kmTxt = preg_replace('/\D/', '', (string)($_POST['revenda_km'] ?? ''));
         $kmI = $kmTxt === '' ? null : (int)$kmTxt;
         if ($kmI !== null && $kmI > 2000000) throw new RuntimeException('Quilometragem inválida.');
-        $itensI = array_values(array_intersect(array_keys(VEICULO_OPCIONAIS), (array)($_POST['opcionais'] ?? [])));
-        $dirI = isset(VEICULO_DIRECAO[$_POST['direcao'] ?? '']) ? $_POST['direcao'] : '';
+        $stT = $db->prepare("SELECT tipo_veiculo FROM oportunidades WHERE id = ?");
+        $stT->execute([$idI]);
+        $tipoI = (string)$stT->fetchColumn();
+        $itensI = array_values(array_intersect(array_keys(veiculoOpcionaisDoTipo($tipoI)), (array)($_POST['opcionais'] ?? [])));
+        $dirI = $tipoI !== 'moto' && isset(VEICULO_DIRECAO[$_POST['direcao'] ?? '']) ? $_POST['direcao'] : '';
         $outrosI = mb_substr(trim(strip_tags((string)($_POST['opcionais_outros'] ?? ''))), 0, 200);
         $jsonI = ($itensI || $dirI !== '' || $outrosI !== '') ? json_encode(['itens' => $itensI, 'direcao' => $dirI, 'outros' => $outrosI], JSON_UNESCAPED_UNICODE) : '';
         $stI = $db->prepare("UPDATE oportunidades SET revenda_km = ?, revenda_opcionais = ?, updated_at = datetime('now','localtime') WHERE id = ? AND etapa = 'fechado'");
@@ -635,12 +638,12 @@ function vmLerCrlv() {
                     <?php endif; ?>
                     <label style="margin-top:8px">Opcionais</label>
                     <div class="opc-lista">
-                        <?php foreach (VEICULO_OPCIONAIS as $k => $rot): ?>
+                        <?php foreach (veiculoOpcionaisDoTipo($v['tipo_veiculo'] ?? null) as $k => $rot): ?>
                         <label class="opc-item"><input type="checkbox" name="opcionais[]" value="<?= e($k) ?>"<?= in_array($k, $opcC['itens'], true) ? ' checked' : '' ?>> <?= e($rot) ?></label>
                         <?php endforeach; ?>
                     </div>
                     <label style="margin-top:8px">Outros (separe por vírgula)</label>
-                    <input type="text" name="opcionais_outros" maxlength="200" placeholder="Ex: bancos de couro, teto solar" value="<?= e($opcC['outros']) ?>">
+                    <input type="text" name="opcionais_outros" maxlength="200" placeholder="<?= ($v['tipo_veiculo'] ?? '') === 'moto' ? 'Ex: escapamento esportivo, manopla aquecida' : 'Ex: bancos de couro, teto solar' ?>" value="<?= e($opcC['outros']) ?>">
                     <button type="submit" style="width:100%">Salvar no catálogo</button>
                 </form>
             </details>

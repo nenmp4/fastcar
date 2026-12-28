@@ -1602,7 +1602,26 @@ const VEICULO_OPCIONAIS = [
     'rodas_liga'      => 'Rodas de liga leve',
     'cambio_auto'     => 'Câmbio automático',
     'partida_eletrica'=> 'Partida elétrica',
+    // Moto (28/12/2026, "opcionais quando é moto como fazemos")
+    'freio_cbs'       => 'Freio combinado (CBS)',
+    'injecao'         => 'Injeção eletrônica',
+    'painel_digital'  => 'Painel digital',
+    'farol_led'       => 'Farol de LED',
+    'tomada_usb'      => 'Tomada USB',
+    'bau'             => 'Baú/bauleto',
+    'protetor_motor'  => 'Protetor de motor/carenagem',
+    'controle_tracao' => 'Controle de tração',
+    'cambio_cvt'      => 'Câmbio automático (CVT/scooter)',
 ];
+/** Quais opcionais aparecem pra cada tipo (os rótulos vêm sempre de VEICULO_OPCIONAIS). */
+const VEICULO_OPCIONAIS_CARRO = ['ar_condicionado', 'multimidia', 'vidro_eletrico', 'trava_eletrica', 'alarme', 'camera_re',
+    'sensor_estac', 'airbag', 'freio_abs', 'rodas_liga', 'cambio_auto', 'partida_eletrica'];
+const VEICULO_OPCIONAIS_MOTO = ['freio_abs', 'freio_cbs', 'partida_eletrica', 'injecao', 'painel_digital', 'farol_led',
+    'tomada_usb', 'alarme', 'rodas_liga', 'bau', 'protetor_motor', 'controle_tracao', 'cambio_cvt'];
+function veiculoOpcionaisDoTipo(?string $tipoVeiculo): array {
+    $chaves = $tipoVeiculo === 'moto' ? VEICULO_OPCIONAIS_MOTO : VEICULO_OPCIONAIS_CARRO;
+    return array_intersect_key(VEICULO_OPCIONAIS, array_flip($chaves));
+}
 const VEICULO_DIRECAO = [
     'hidraulica' => 'Direção hidráulica',
     'eletrica'   => 'Direção elétrica',
