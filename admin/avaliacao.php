@@ -73,6 +73,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$_POST && (int)($_SERVER['CONTENT_
             $km = trim((string)($_POST['km_atual'] ?? ''));
             atualizarKmAvaliacao($id, $km === '' ? null : (int)preg_replace('/\D/', '', $km));
             $sucesso = 'Quilometragem salva.';
+        } elseif ($acao === 'salvar_opcionais' && $podeAlterarVistoria && $av['tipo'] === 'compra') {
+            // 28/12/2026, "nos opcionais la vistoria de entrada adicione
+            // selecionar opcionais ir automático": o avaliador marca aqui e
+            // vai direto pros opcionais do catálogo (mesmo campo do botão
+            // "📝 Km e opcionais do catálogo" do Estoque).
+            $tipoOpc = $av['tipo_veiculo'] === 'moto' ? 'moto' : 'carro';
+            $itensO = array_values(array_intersect(array_keys(veiculoOpcionaisDoTipo($tipoOpc)), (array)($_POST['opcionais'] ?? [])));
+            $dirO = $tipoOpc !== 'moto' && isset(VEICULO_DIRECAO[$_POST['direcao'] ?? '']) ? $_POST['direcao'] : '';
+            $outrosO = mb_substr(trim(strip_tags((string)($_POST['opcionais_outros'] ?? ''))), 0, 200);
+            $jsonO = ($itensO || $dirO !== '' || $outrosO !== '') ? json_encode(['itens' => $itensO, 'direcao' => $dirO, 'outros' => $outrosO], JSON_UNESCAPED_UNICODE) : '';
+            getDB()->prepare("UPDATE oportunidades SET revenda_opcionais = ?, updated_at = datetime('now','localtime') WHERE id = ?")
+                ->execute([$jsonO, (int)$av['oportunidade_id']]);
+            $rotO = veiculoOpcionaisRotulos($jsonO);
+            registrarHistoricoVistoria($id, $meuId, '✨ Opcionais marcados na vistoria #' . $id . ': ' . ($rotO ? implode(', ', $rotO) : 'nenhum') . ' (já valem no catálogo).');
+            $sucesso = 'Opcionais salvos — já aparecem no catálogo e no link desse carro.';
         } elseif ($acao === 'salvar_observacoes' && $podeAlterarVistoria) {
             atualizarObservacoesGeraisAvaliacao($id, (string)($_POST['observacoes_gerais'] ?? ''));
             $sucesso = 'Observações salvas.';
@@ -321,6 +336,44 @@ function avTermoStatusLabel(string $status): string {
             <?php endif; ?>
         </div>
     <?php endforeach; ?>
+
+    <?php if ($av['tipo'] === 'compra'):
+        $stOpc = getDB()->prepare("SELECT revenda_opcionais FROM oportunidades WHERE id = ?");
+        $stOpc->execute([(int)$av['oportunidade_id']]);
+        $jsonOpc = (string)$stOpc->fetchColumn();
+        $opcAv = veiculoOpcionaisLer($jsonOpc);
+        $tipoOpcAv = $av['tipo_veiculo'] === 'moto' ? 'moto' : 'carro'; ?>
+    <div class="av-opcionais" style="margin-top:14px">
+        <h4 style="margin:0 0 4px">✨ Opcionais do veículo</h4>
+        <?php if ($podeAlterarVistoria): ?>
+        <p style="margin:0 0 8px"><small>Marque o que o veículo tem — vai direto pro catálogo e pro link do carro.</small></p>
+        <form method="post">
+            <?= csrfField() ?>
+            <input type="hidden" name="acao" value="salvar_opcionais">
+            <?php if ($tipoOpcAv !== 'moto'): ?>
+            <label>Direção</label>
+            <div class="opc-lista">
+                <label class="opc-item"><input type="radio" name="direcao" value=""<?= $opcAv['direcao'] === '' ? ' checked' : '' ?>> Não informar</label>
+                <?php foreach (VEICULO_DIRECAO as $k => $rot): ?>
+                <label class="opc-item"><input type="radio" name="direcao" value="<?= e($k) ?>"<?= $opcAv['direcao'] === $k ? ' checked' : '' ?>> <?= e(ucfirst(str_replace('Direção ', '', $rot))) ?></label>
+                <?php endforeach; ?>
+            </div>
+            <?php endif; ?>
+            <label style="margin-top:8px">Opcionais</label>
+            <div class="opc-lista">
+                <?php foreach (veiculoOpcionaisDoTipo($tipoOpcAv) as $k => $rot): ?>
+                <label class="opc-item"><input type="checkbox" name="opcionais[]" value="<?= e($k) ?>"<?= in_array($k, $opcAv['itens'], true) ? ' checked' : '' ?>> <?= e($rot) ?></label>
+                <?php endforeach; ?>
+            </div>
+            <label style="margin-top:8px">Outros (separe por vírgula)</label>
+            <input type="text" name="opcionais_outros" maxlength="200" placeholder="<?= $tipoOpcAv === 'moto' ? 'Ex: escapamento esportivo, manopla aquecida' : 'Ex: bancos de couro, teto solar' ?>" value="<?= e($opcAv['outros']) ?>">
+            <button type="submit">Salvar opcionais</button>
+        </form>
+        <?php else: $rotAv = veiculoOpcionaisRotulos($jsonOpc); ?>
+        <p style="margin:0"><?= $rotAv ? e(implode(' · ', $rotAv)) : '<small>Nenhum opcional marcado.</small>' ?></p>
+        <?php endif; ?>
+    </div>
+    <?php endif; ?>
 
     <?php if ($vistoriaTravada): ?>
         <div class="alerta-info" style="margin-top:14px">🔒 Vistoria concluída — checklist, KM, observações e fotos estão travados.
