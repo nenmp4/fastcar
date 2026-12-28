@@ -1582,6 +1582,96 @@ function simulacaoPromissoriaEstoque($fipe): ?array {
 }
 
 /**
+ * 28/12/2026, "em catálogo do veículo mostrar quilometragem... opcionais
+ * exemplo ar condicionado, multimídia, direção hidráulica ou mecânica — temos
+ * adicionar botão para colocar essas informações". Preenchido no card do
+ * 🚘 Estoque (admin/estoque.php, ação salvar_info_catalogo) e mostrado no
+ * catálogo público e no link do veículo. Guardado em
+ * oportunidades.revenda_km / revenda_opcionais (JSON).
+ */
+const VEICULO_OPCIONAIS = [
+    'ar_condicionado' => 'Ar-condicionado',
+    'multimidia'      => 'Multimídia',
+    'vidro_eletrico'  => 'Vidro elétrico',
+    'trava_eletrica'  => 'Trava elétrica',
+    'alarme'          => 'Alarme',
+    'camera_re'       => 'Câmera de ré',
+    'sensor_estac'    => 'Sensor de estacionamento',
+    'airbag'          => 'Airbag',
+    'freio_abs'       => 'Freio ABS',
+    'rodas_liga'      => 'Rodas de liga leve',
+    'cambio_auto'     => 'Câmbio automático',
+    'partida_eletrica'=> 'Partida elétrica',
+];
+const VEICULO_DIRECAO = [
+    'hidraulica' => 'Direção hidráulica',
+    'eletrica'   => 'Direção elétrica',
+    'mecanica'   => 'Direção mecânica',
+];
+
+/** Lê o JSON de revenda_opcionais: ['itens'=>[chave...], 'direcao'=>'', 'outros'=>'']. */
+function veiculoOpcionaisLer(?string $json): array {
+    $d = json_decode((string)$json, true);
+    if (!is_array($d)) $d = [];
+    $itens = array_values(array_filter((array)($d['itens'] ?? []), fn($k) => is_string($k) && isset(VEICULO_OPCIONAIS[$k])));
+    $direcao = isset(VEICULO_DIRECAO[$d['direcao'] ?? '']) ? $d['direcao'] : '';
+    return ['itens' => $itens, 'direcao' => $direcao, 'outros' => trim((string)($d['outros'] ?? ''))];
+}
+
+/** Lista de rótulos pra mostrar (direção primeiro, depois os itens, depois "outros"). */
+function veiculoOpcionaisRotulos(?string $json): array {
+    $o = veiculoOpcionaisLer($json);
+    $r = [];
+    if ($o['direcao'] !== '') $r[] = VEICULO_DIRECAO[$o['direcao']];
+    foreach ($o['itens'] as $k) $r[] = VEICULO_OPCIONAIS[$k];
+    if ($o['outros'] !== '') {
+        foreach (preg_split('/\s*[,;\n]\s*/', $o['outros']) as $x) if ($x !== '') $r[] = mb_substr($x, 0, 40);
+    }
+    return $r;
+}
+
+/**
+ * Km e opcionais de vários veículos de uma vez (catálogo/estoque).
+ * Km: o digitado no estoque; sem ele, o km da vistoria concluída mais
+ * recente do carro. Devolve [oportunidade_id => ['km'=>?int,'km_vistoria'=>bool,'opcionais'=>[rótulos],'json'=>string]].
+ */
+function veiculosInfoCatalogo(array $ids): array {
+    $ids = array_values(array_unique(array_map('intval', $ids)));
+    if (!$ids) return [];
+    $db = getDB();
+    $ph = implode(',', array_fill(0, count($ids), '?'));
+    $out = [];
+    $st = $db->prepare("SELECT id, revenda_km, revenda_opcionais FROM oportunidades WHERE id IN ({$ph})");
+    $st->execute($ids);
+    foreach ($st->fetchAll() as $r) {
+        $out[(int)$r['id']] = [
+            'km' => $r['revenda_km'] !== null && $r['revenda_km'] !== '' ? (int)$r['revenda_km'] : null,
+            'km_vistoria' => false,
+            'opcionais' => veiculoOpcionaisRotulos($r['revenda_opcionais']),
+            'json' => (string)($r['revenda_opcionais'] ?? ''),
+        ];
+    }
+    $semKm = array_keys(array_filter($out, fn($i) => $i['km'] === null));
+    if ($semKm) {
+        $ph2 = implode(',', array_fill(0, count($semKm), '?'));
+        $st = $db->prepare("SELECT oportunidade_id, km_atual FROM veiculo_avaliacoes
+            WHERE oportunidade_id IN ({$ph2}) AND status = 'concluida' AND km_atual IS NOT NULL AND km_atual > 0
+            ORDER BY concluida_em ASC, id ASC");
+        $st->execute($semKm);
+        foreach ($st->fetchAll() as $r) {
+            $out[(int)$r['oportunidade_id']]['km'] = (int)$r['km_atual'];
+            $out[(int)$r['oportunidade_id']]['km_vistoria'] = true;
+        }
+    }
+    return $out;
+}
+
+/** "45.300 km" ou '' */
+function veiculoKmTexto(?int $km): string {
+    return ($km !== null && $km >= 0) ? number_format($km, 0, ',', '.') . ' km' : '';
+}
+
+/**
  * 07/11/2026, "deixa uma opção para foto de destaque do veículo" — marca 1
  * foto do catálogo de revenda como capa (só 1 por veículo; marcar outra
  * troca). Só aceita foto que é do próprio veículo. Devolve true se marcou.

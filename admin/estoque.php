@@ -213,6 +213,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['acao'] ?? '') === 'salvar_
     header('Location: /admin/estoque.php' . ($qs ? '?' . http_build_query($qs) : '') . '#veiculo-' . (int)($_POST['oportunidade_id'] ?? 0));
     exit;
 }
+// 28/12/2026 — km e opcionais (ar-condicionado, multimídia, direção...) que
+// aparecem no catálogo público e no link do veículo.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['acao'] ?? '') === 'salvar_info_catalogo') {
+    $qs = $_GET;
+    unset($qs['info_ok'], $qs['info_erro']);
+    $idI = (int)($_POST['oportunidade_id'] ?? 0);
+    try {
+        if (!validateCSRF($_POST['csrf_token'] ?? '')) throw new RuntimeException('Sessão expirada, recarregue a página.');
+        if ($_SESSION['admin_perfil'] === 'supervisor') throw new RuntimeException('Supervisor só acompanha.');
+        $kmTxt = preg_replace('/\D/', '', (string)($_POST['revenda_km'] ?? ''));
+        $kmI = $kmTxt === '' ? null : (int)$kmTxt;
+        if ($kmI !== null && $kmI > 2000000) throw new RuntimeException('Quilometragem inválida.');
+        $itensI = array_values(array_intersect(array_keys(VEICULO_OPCIONAIS), (array)($_POST['opcionais'] ?? [])));
+        $dirI = isset(VEICULO_DIRECAO[$_POST['direcao'] ?? '']) ? $_POST['direcao'] : '';
+        $outrosI = mb_substr(trim(strip_tags((string)($_POST['opcionais_outros'] ?? ''))), 0, 200);
+        $jsonI = ($itensI || $dirI !== '' || $outrosI !== '') ? json_encode(['itens' => $itensI, 'direcao' => $dirI, 'outros' => $outrosI], JSON_UNESCAPED_UNICODE) : '';
+        $stI = $db->prepare("UPDATE oportunidades SET revenda_km = ?, revenda_opcionais = ?, updated_at = datetime('now','localtime') WHERE id = ? AND etapa = 'fechado'");
+        $stI->execute([$kmI, $jsonI, $idI]);
+        if (!$stI->rowCount()) throw new RuntimeException('Veículo não encontrado no estoque.');
+        $resumoI = trim(veiculoKmTexto($kmI) . ($kmI !== null ? ' · ' : '') . implode(', ', veiculoOpcionaisRotulos($jsonI)));
+        $db->prepare("INSERT INTO oportunidade_historico (oportunidade_id, etapa_anterior, etapa_nova, responsavel_id, observacao) VALUES (?, 'fechado', 'fechado', ?, ?)")
+           ->execute([$idI, (int)$_SESSION['admin_id'], 'Informações do catálogo atualizadas no estoque' . ($resumoI !== '' ? ': ' . $resumoI : ' (apagadas)')]);
+        $qs['info_ok'] = '1';
+    } catch (Throwable $e) {
+        $qs['info_erro'] = $e->getMessage();
+    }
+    header('Location: /admin/estoque.php' . ($qs ? '?' . http_build_query($qs) : '') . '#veiculo-' . $idI);
+    exit;
+}
+if (isset($_GET['info_ok'])) $sucesso = 'Informações salvas — km e opcionais já aparecem no catálogo e no link desse carro.';
+if (!empty($_GET['info_erro'])) $erro = (string)$_GET['info_erro'];
 if (isset($_GET['fipe_ok'])) $sucesso = 'FIPE salva — a simulação da promissória já aparece no catálogo e no link desse carro.';
 if (!empty($_GET['fipe_erro'])) $erro = (string)$_GET['fipe_erro'];
 
@@ -309,6 +340,7 @@ if ($veiculos) {
     $stmt->execute($ids);
     foreach ($stmt->fetchAll() as $r) $fotoCapa[(int)$r['oportunidade_id']] ??= '/admin/ver_avaliacao_foto.php?id=' . (int)$r['foto_id'];
 }
+$infoCatalogo = $veiculos ? veiculosInfoCatalogo(array_column($veiculos, 'oportunidade_id')) : [];
 $iconeTipo = ['carro' => '🚗', 'moto' => '🏍️', 'caminhao' => '🚚', 'outro' => '🚙'];
 ?>
 <!doctype html>
@@ -581,6 +613,38 @@ function vmLerCrlv() {
             <?php else: ?>
                 <small>— sem vistoria concluída</small>
             <?php endif; ?>
+            <?php $infoC = $infoCatalogo[$id] ?? ['km' => null, 'km_vistoria' => false, 'opcionais' => [], 'json' => '']; $opcC = veiculoOpcionaisLer($infoC['json']); ?>
+            <small>🛣️ <?= $infoC['km'] !== null ? e(veiculoKmTexto($infoC['km'])) . ($infoC['km_vistoria'] ? ' <span title="Da última vistoria">(vistoria)</span>' : '') : 'km não informado' ?></small>
+            <?php if ($infoC['opcionais']): ?><small>✨ <?= e(implode(' · ', $infoC['opcionais'])) ?></small><?php endif; ?>
+            <?php if ($_SESSION['admin_perfil'] !== 'supervisor'): ?>
+            <details class="info-catalogo">
+                <summary class="btn" style="list-style:none;cursor:pointer;text-align:center">📝 Km e opcionais do catálogo</summary>
+                <form method="post" style="margin-top:8px">
+                    <?= csrfField() ?><input type="hidden" name="acao" value="salvar_info_catalogo"><input type="hidden" name="oportunidade_id" value="<?= $id ?>">
+                    <label>Quilometragem</label>
+                    <input type="text" inputmode="numeric" name="revenda_km" maxlength="9" placeholder="Ex: 45300" value="<?= $infoC['km'] !== null && !$infoC['km_vistoria'] ? (int)$infoC['km'] : '' ?>">
+                    <?php if ($infoC['km_vistoria']): ?><small>Vazio = usa o km da vistoria (<?= e(veiculoKmTexto($infoC['km'])) ?>).</small><?php endif; ?>
+                    <?php if (($v['tipo_veiculo'] ?? '') !== 'moto'): ?>
+                    <label style="margin-top:8px">Direção</label>
+                    <div class="opc-lista">
+                        <label class="opc-item"><input type="radio" name="direcao" value=""<?= $opcC['direcao'] === '' ? ' checked' : '' ?>> Não informar</label>
+                        <?php foreach (VEICULO_DIRECAO as $k => $rot): ?>
+                        <label class="opc-item"><input type="radio" name="direcao" value="<?= e($k) ?>"<?= $opcC['direcao'] === $k ? ' checked' : '' ?>> <?= e(str_replace('Direção ', '', $rot)) ?></label>
+                        <?php endforeach; ?>
+                    </div>
+                    <?php endif; ?>
+                    <label style="margin-top:8px">Opcionais</label>
+                    <div class="opc-lista">
+                        <?php foreach (VEICULO_OPCIONAIS as $k => $rot): ?>
+                        <label class="opc-item"><input type="checkbox" name="opcionais[]" value="<?= e($k) ?>"<?= in_array($k, $opcC['itens'], true) ? ' checked' : '' ?>> <?= e($rot) ?></label>
+                        <?php endforeach; ?>
+                    </div>
+                    <label style="margin-top:8px">Outros (separe por vírgula)</label>
+                    <input type="text" name="opcionais_outros" maxlength="200" placeholder="Ex: bancos de couro, teto solar" value="<?= e($opcC['outros']) ?>">
+                    <button type="submit" style="width:100%">Salvar no catálogo</button>
+                </form>
+            </details>
+            <?php endif; ?>
             <small>📸 <?= $qtdMidia[$id] ?? 0 ?> foto(s)/vídeo(s)</small>
         </div>
         <?php
@@ -698,6 +762,9 @@ a.estoque-foto:hover img { opacity:.9; }
 .tipo-venda-opcao:hover { border-color:var(--azul); background:#f5f8ff; }
 .tipo-venda-opcao strong { font-size:17px; color:var(--navy); }
 .tipo-venda-opcao small { color:#555; font-weight:400; }
+.opc-lista { display:grid; grid-template-columns:1fr 1fr; gap:4px 8px; }
+.opc-item { display:flex; align-items:center; gap:6px; font-weight:400; font-size:14px; min-height:36px; margin:0; }
+.opc-item input { width:auto; min-height:0; margin:0; }
 .tv-icone { font-size:26px; }
 </style>
 <script>

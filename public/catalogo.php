@@ -32,6 +32,7 @@ $zap = '';
 if ($vendedor && !empty($vendedor['whatsapp'])) {
     $zap = 'https://wa.me/' . normalizarTelefone((string)$vendedor['whatsapp']) . '?text=' . rawurlencode('Olá! Vi o catálogo da Fastcar e quero saber mais.');
 }
+$infoCat = $veiculos ? veiculosInfoCatalogo(array_column($veiculos, 'oportunidade_id')) : [];
 $icone = ['carro' => '🚗', 'moto' => '🏍️', 'caminhao' => '🚚', 'outro' => '🚙'];
 $capaOg = null;
 ?>
@@ -66,6 +67,8 @@ h1 { font-size:24px; margin:8px 0 4px; }
 .info small { color:#666; }
 .sim { margin-top:10px; background:#f4f7ff; border:1px solid #dbe5fd; border-radius:10px; padding:8px 10px; font-size:15px; line-height:1.6; }
 .sim-entrada { color:var(--azul); }
+.opc { display:flex; flex-wrap:wrap; gap:4px; margin-top:8px; }
+.opc span { background:#eef2fb; color:#151722; border-radius:999px; padding:3px 9px; font-size:13px; }
 .nota-sim { font-size:12px; color:#666; text-align:center; margin-top:14px; }
 .ver { display:block; margin-top:10px; color:var(--azul); font-weight:700; }
 .btn-zap { display:block; text-align:center; background:#25d366; color:#fff; text-decoration:none; font-weight:700; font-size:18px; padding:16px; border-radius:12px; margin:24px auto; max-width:520px; }
@@ -108,7 +111,11 @@ footer { text-align:center; font-size:12px; color:#666; padding:20px; border-top
             </div>
             <div class="info">
                 <h2><?= e($titulo ?: 'Veículo') ?></h2>
-                <small><?= e((string)($v['veiculo_ano'] ?? '')) ?></small>
+                <?php $ic = $infoCat[$oid] ?? null; $kmTxt = $ic ? veiculoKmTexto($ic['km']) : ''; ?>
+                <small><?= e(trim((string)($v['veiculo_ano'] ?? '') . ($kmTxt !== '' ? ' · ' . $kmTxt : ''))) ?></small>
+                <?php if ($ic && $ic['opcionais']): ?>
+                <div class="opc"><?php foreach (array_slice($ic['opcionais'], 0, 4) as $op): ?><span><?= e($op) ?></span><?php endforeach; ?><?php if (count($ic['opcionais']) > 4): ?><span>+<?= count($ic['opcionais']) - 4 ?></span><?php endif; ?></div>
+                <?php endif; ?>
                 <?php if ($sim = simulacaoPromissoriaEstoque($v['valor_fipe_referencia'] ?? null)): ?>
                 <div class="sim">
                     <div class="sim-entrada">Entrada <b>R$ <?= number_format($sim['entrada'], 0, ',', '.') ?></b></div>

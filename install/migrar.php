@@ -176,6 +176,9 @@ $migracoes = [
     // banco tomou o carro), pra medir em quantos meses o banco age por ano de carro.
     'oportunidades.busca_apreensao_em' => "ALTER TABLE oportunidades ADD COLUMN busca_apreensao_em DATE",
     'oportunidades.busca_apreensao_obs' => "ALTER TABLE oportunidades ADD COLUMN busca_apreensao_obs TEXT DEFAULT ''",
+    // 28/12/2026 — km e opcionais mostrados no catálogo/link público do veículo
+    'oportunidades.revenda_km' => "ALTER TABLE oportunidades ADD COLUMN revenda_km INTEGER",
+    'oportunidades.revenda_opcionais' => "ALTER TABLE oportunidades ADD COLUMN revenda_opcionais TEXT DEFAULT ''",
 
     // 19/09/2026 — "espelhar compra" no módulo de vendas: link de
     // documentos do comprador (mesmo mecanismo de

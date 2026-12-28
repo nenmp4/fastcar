@@ -29,6 +29,8 @@ if ($valido) {
     // Só o catálogo de revenda — foto de vistoria nunca vai pro link público (14/12/2026).
     if ($disponivel) $midias = listarMidiasRevenda($o);
 }
+$infoV = $veic ? (veiculosInfoCatalogo([$o])[$o] ?? null) : null;
+$kmV = $infoV ? veiculoKmTexto($infoV['km']) : '';
 $titulo = $veic ? trim(($veic['veiculo_marca'] ?? '') . ' ' . ($veic['veiculo_modelo'] ?? '') . ' ' . ($veic['veiculo_ano'] ?? '')) : 'Veículo';
 $base = rtrim((string)(getConfig('app_base_url') ?: 'https://sistema.fastcar.solutions'), '/');
 $urlMidia = fn(array $m) => '/public/veiculo_foto.php?o=' . $o . '&v=' . $vid . '&t=' . urlencode($t) . '&m=' . (int)$m['id'];
@@ -50,7 +52,7 @@ if ($vendedor && !empty($vendedor['whatsapp'])) {
 <title><?= e($titulo) ?> — Fastcar</title>
 <?php if ($disponivel): ?>
 <meta property="og:title" content="<?= e($titulo) ?> — Fastcar">
-<?php $ogDesc = 'Disponível na Fastcar — ' . count($fotos) . ' foto(s)' . ($videos ? ' e vídeo' : '') . '. Compra facilitada, com entrada pequena. Toque pra ver e chamar no WhatsApp.'; ?>
+<?php $ogDesc = 'Disponível na Fastcar' . ($kmV !== '' ? ' · ' . $kmV : '') . ' — ' . count($fotos) . ' foto(s)' . ($videos ? ' e vídeo' : '') . '. Compra facilitada, com entrada pequena. Toque pra ver e chamar no WhatsApp.'; ?>
 <meta name="description" content="<?= e($ogDesc) ?>">
 <meta property="og:type" content="product">
 <meta property="og:site_name" content="Fastcar Solutions">
@@ -79,6 +81,10 @@ h1 { font-size:24px; margin:8px 0 4px; }
 .sim { background:#fff; border:1px solid #dbe5fd; border-radius:14px; padding:14px 16px; margin:16px auto; max-width:520px; font-size:18px; line-height:1.7; }
 .sim h2 { font-size:18px; margin:0 0 6px; }
 .sim-entrada { color:#2f6fed; }
+.ficha { background:#fff; border:1px solid var(--borda); border-radius:14px; padding:12px 16px; margin:12px 0; }
+.ficha-km { font-size:18px; margin-bottom:8px; }
+.ficha-opc { display:flex; flex-wrap:wrap; gap:6px; }
+.ficha-opc span { background:#eef2fb; border-radius:999px; padding:5px 11px; font-size:15px; }
 .sim small { display:block; font-size:12px; color:#666; margin-top:6px; line-height:1.4; }
 .galeria { display:flex; flex-direction:column; gap:10px; margin:16px 0; }
 .galeria img, .galeria video { width:100%; border-radius:12px; background:#000; display:block; }
@@ -99,6 +105,14 @@ footer { text-align:center; font-size:12px; color:#666; padding:20px; border-top
 <?php else: ?>
     <h1><?= e($titulo) ?></h1>
     <p>Disponível na Fastcar · documentação regularizada</p>
+    <?php if ($kmV !== '' || ($infoV['opcionais'] ?? [])): ?>
+    <div class="ficha">
+        <?php if ($kmV !== ''): ?><div class="ficha-km">🛣️ <b><?= e($kmV) ?></b></div><?php endif; ?>
+        <?php if ($infoV['opcionais'] ?? []): ?>
+        <div class="ficha-opc"><?php foreach ($infoV['opcionais'] as $op): ?><span>✓ <?= e($op) ?></span><?php endforeach; ?></div>
+        <?php endif; ?>
+    </div>
+    <?php endif; ?>
     <div class="galeria">
         <?php foreach ($fotos as $f): ?><img src="<?= e($urlMidia($f)) ?>" alt="<?= e($f['legenda'] ?: $titulo) ?>" loading="lazy"><?php endforeach; ?>
         <?php foreach ($videos as $vd): ?><video src="<?= e($urlMidia($vd)) ?>" controls preload="metadata" playsinline></video><?php endforeach; ?>
