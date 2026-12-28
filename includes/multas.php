@@ -233,7 +233,7 @@ function multasTextoMensagemCondutor(string $nome, string $veiculo, string $plac
  * lido do cadastro da venda, nunca do formulário). A conversa fica na caixa
  * da Ouvidoria, ligada à venda.
  */
-function multasEnviarPelaOuvidoria(int $vendaId, ?int $multaId, string $texto, int $usuarioId): array {
+function multasEnviarPelaOuvidoria(int $vendaId, ?int $multaId, string $texto, int $usuarioId, string $placa = '', string $data = ''): array {
     require_once __DIR__ . '/ouvidoria_inbox.php';
     $st = getDB()->prepare("SELECT id, comprador_nome, comprador_telefone FROM vendas WHERE id = ?");
     $st->execute([$vendaId]);
@@ -254,7 +254,28 @@ function multasEnviarPelaOuvidoria(int $vendaId, ?int $multaId, string $texto, i
     $r = enviarMensagemManualOuvidoria($tel, $texto, $usuarioId);
     if (!$r['ok']) return $r;
     $u = buscarUsuario($usuarioId);
+
+    // 28/12/2026 ("depois cliente aceitar agente marca como resolvido"): o aviso
+    // deixa a multa registrada como 🔴 Em aberto até alguém marcar a resposta.
+    // Pela consulta rápida (sem multa ainda): reaproveita a multa aberta da mesma
+    // placa/data, senão registra uma nova.
+    $nota = date('d/m/Y H:i') . ': 💬 condutor avisado pela Ouvidoria — aguardando resposta.';
+    $db = getDB();
+    try {
+        if (!$multaId && $placa !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $data)) {
+            $st = $db->prepare("SELECT id FROM multas WHERE placa = ? AND data_infracao = ? AND status IN ('aberta','recurso') ORDER BY id DESC LIMIT 1");
+            $st->execute([multasNormalizarPlaca($placa), $data]);
+            $multaId = (int)$st->fetchColumn() ?: multasRegistrar(['placa' => $placa, 'data_infracao' => $data], $usuarioId);
+        }
+        if ($multaId) {
+            $db->prepare("UPDATE multas SET observacao = TRIM(COALESCE(observacao,'') || char(10) || ?), updated_at = datetime('now','localtime') WHERE id = ?")
+                ->execute([$nota, $multaId]);
+        }
+    } catch (Throwable $e) {
+        // A mensagem já saiu; não registrar a multa nunca desfaz o envio.
+        $multaId = null;
+    }
     auditoriaRegistrar('multa_msg_ouvidoria', $usuarioId, (string)($u['nome'] ?? ''), 'venda', $vendaId,
         'Mensagem pro condutor pela Ouvidoria (' . $tel . ')' . ($multaId ? " — multa #{$multaId}" : '') . ': ' . mb_substr($texto, 0, 300));
-    return ['ok' => true, 'telefone' => $tel];
+    return ['ok' => true, 'telefone' => $tel, 'multa_id' => $multaId];
 }

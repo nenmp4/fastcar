@@ -63,12 +63,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($acao === 'enviar_ouvidoria') {
         $vendaId = (int)($_POST['venda_id'] ?? 0);
         $multaId = (int)($_POST['multa_id'] ?? 0) ?: null;
-        $r = multasEnviarPelaOuvidoria($vendaId, $multaId, (string)($_POST['texto'] ?? ''), $meId);
+        $r = multasEnviarPelaOuvidoria($vendaId, $multaId, (string)($_POST['texto'] ?? ''), $meId,
+            $multaId ? '' : (string)($_POST['placa'] ?? ''), $multaId ? '' : (string)($_POST['data'] ?? ''));
         if ($r['ok']) {
             $voltar = (string)($_POST['voltar'] ?? '');
             if (!preg_match('~^/admin/multas\.php(\?[^#]*)?(#[\w-]+)?$~', $voltar)) $voltar = '/admin/multas.php';
             [$base, $ancora] = array_pad(explode('#', $voltar, 2), 2, '');
-            $base .= (str_contains($base, '?') ? '&' : '?') . 'ok=' . urlencode('Mensagem enviada pelo WhatsApp da Ouvidoria.') . '&ouv=' . rawurlencode($r['telefone']);
+            $msgOk = 'Mensagem enviada pelo WhatsApp da Ouvidoria.';
+            if (!empty($r['multa_id'])) {
+                $msgOk .= ' Multa #' . (int)$r['multa_id'] . ' em aberto até o cliente responder.';
+                if (!$multaId) { $base = '/admin/multas.php?f=abertas'; $ancora = 'multa-' . (int)$r['multa_id']; }
+            }
+            $base .= (str_contains($base, '?') ? '&' : '?') . 'ok=' . urlencode($msgOk) . '&ouv=' . rawurlencode($r['telefone']);
             header('Location: ' . $base . ($ancora !== '' ? '#' . $ancora : ''));
             exit;
         }
@@ -81,11 +87,11 @@ if (isset($_GET['ok'])) $sucesso = mb_substr(clean((string)$_GET['ok']), 0, 200)
 $ouvTel = preg_replace('/\D/', '', (string)($_GET['ouv'] ?? ''));
 $ouvAtiva = function_exists('evolutionConfiguredOuvidoria') && evolutionConfiguredOuvidoria();
 /** Botão que abre o modal de mensagem pela Ouvidoria (só quem pode agir, com venda e telefone). */
-$btnOuvidoria = function (int $vendaId, ?int $multaId, string $nome, string $telefone, string $texto, string $ancora) use ($podeAgir, $ouvAtiva): string {
+$btnOuvidoria = function (int $vendaId, ?int $multaId, string $nome, string $telefone, string $texto, string $ancora, string $placa = '', string $data = '') use ($podeAgir, $ouvAtiva): string {
     if (!$podeAgir || $vendaId <= 0 || strlen(preg_replace('/\D/', '', $telefone)) < 10) return '';
     return '<button type="button" class="btn mt-ouv-btn"' . ($ouvAtiva ? '' : ' disabled title="Instância da Ouvidoria não configurada"')
         . ' data-venda="' . $vendaId . '" data-multa="' . (int)$multaId . '" data-nome="' . e($nome) . '" data-tel="' . e($telefone)
-        . '" data-texto="' . e($texto) . '" data-ancora="' . e($ancora) . '">💬 Enviar pela Ouvidoria</button>';
+        . '" data-texto="' . e($texto) . '" data-ancora="' . e($ancora) . '" data-placa="' . e($placa) . '" data-data="' . e($data) . '">💬 Enviar pela Ouvidoria</button>';
 };
 
 // Consulta rápida (GET, só leitura).
@@ -172,7 +178,7 @@ details.mt-mais summary { cursor: pointer; color: var(--azul); }
                         <?php endif; ?>
                         <?= $btnOuvidoria((int)$consulta['venda_id'], null, (string)$consulta['nome'], (string)$consulta['telefone'],
                             multasTextoMensagemCondutor((string)$consulta['nome'], (string)$consulta['veiculo'], (string)$consulta['placa'], (bool)$consulta['cnh_ok'], ['data_infracao' => $cData]),
-                            '/admin/multas.php?' . http_build_query(['placa' => $cPlaca, 'data' => $cData])) ?>
+                            '/admin/multas.php?' . http_build_query(['placa' => $cPlaca, 'data' => $cData]), (string)$consulta['placa'], $cData) ?>
                     <?php endif; ?>
                     <?php if ($podeAgir): ?><a class="btn btn-primary" href="#registrar" onclick="document.getElementById('mt-registrar').open=true">➕ Registrar multa</a><?php endif; ?>
                 </div>
@@ -254,6 +260,17 @@ details.mt-mais summary { cursor: pointer; color: var(--azul); }
                             multasTextoMensagemCondutor((string)$m['condutor_nome'], trim(($m['veiculo_marca'] ?? '') . ' ' . ($m['veiculo_modelo'] ?? '')), (string)$m['placa'], $cnhOkM, $m),
                             '/admin/multas.php?' . http_build_query(['f' => $filtro, 'q' => $q]) . '#multa-' . (int)$m['id']) ?>
                     <?php endif; ?>
+                    <?php if ($podeAgir && $m['status'] === 'aberta' && $m['condutor_tipo'] === 'comprador'): ?>
+                        <form method="post" onsubmit="return confirmarAcao(this, 'O cliente aceitou a indicação de condutor? A multa vai pra Resolvidas.')">
+                            <?= csrfField() ?>
+                            <input type="hidden" name="acao" value="status">
+                            <input type="hidden" name="multa_id" value="<?= (int)$m['id'] ?>">
+                            <input type="hidden" name="f" value="<?= e($filtro) ?>">
+                            <input type="hidden" name="status" value="indicada">
+                            <input type="hidden" name="obs" value="✅ cliente aceitou a indicação de condutor.">
+                            <button type="submit">✅ Cliente aceitou</button>
+                        </form>
+                    <?php endif; ?>
                     <?php if ($podeAgir): ?>
                         <details class="mt-mais"><summary>Mudar situação</summary>
                             <form method="post">
@@ -325,10 +342,13 @@ details.mt-mais summary { cursor: pointer; color: var(--azul); }
         <input type="hidden" name="venda_id" id="mt-ouv-venda">
         <input type="hidden" name="multa_id" id="mt-ouv-multa">
         <input type="hidden" name="voltar" id="mt-ouv-voltar">
+        <input type="hidden" name="placa" id="mt-ouv-placa">
+        <input type="hidden" name="data" id="mt-ouv-data">
         <p>Para: <strong id="mt-ouv-para"></strong></p>
         <label>Mensagem (confira antes de enviar)</label>
         <textarea name="texto" id="mt-ouv-texto" rows="7" maxlength="2000" required style="width:100%"></textarea>
         <p><small>Sai pelo número da Ouvidoria, assinada "Vitória (Ouvidoria)". A resposta do cliente cai na caixa da Ouvidoria.</small></p>
+        <p id="mt-ouv-aviso"><small>📋 Ao enviar, a multa fica registrada como <strong>🔴 Em aberto</strong> (placa e data da consulta). Quando o cliente aceitar, clique em "✅ Cliente aceitou" na lista.</small></p>
         <button type="submit">📤 Enviar</button>
         <button type="button" class="btn-texto" onclick="this.closest('dialog').close()">Cancelar</button>
     </form>
@@ -343,6 +363,9 @@ details.mt-mais summary { cursor: pointer; color: var(--azul); }
         document.getElementById('mt-ouv-venda').value = b.dataset.venda;
         document.getElementById('mt-ouv-multa').value = b.dataset.multa || '';
         document.getElementById('mt-ouv-voltar').value = b.dataset.ancora || '';
+        document.getElementById('mt-ouv-placa').value = b.dataset.placa || '';
+        document.getElementById('mt-ouv-data').value = b.dataset.data || '';
+        document.getElementById('mt-ouv-aviso').style.display = (b.dataset.multa && b.dataset.multa !== '0') ? 'none' : '';
         document.getElementById('mt-ouv-para').textContent = (b.dataset.nome || 'Condutor') + ' · ' + b.dataset.tel;
         document.getElementById('mt-ouv-texto').value = b.dataset.texto || '';
         dlg.showModal();
