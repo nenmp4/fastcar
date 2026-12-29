@@ -40,9 +40,30 @@ if (!usuarioPodeVerCliente((int)$cliente['id'], $responsavelFiltroCliente)) {
 $erro = '';
 $sucesso = '';
 
+// 29/12/2026, "cliente pasta fecha travar todos dados só senha" — cliente com
+// pasta de compra fechada (ou contrato de compra assinado) tem o cadastro
+// travado pra todo perfil; corrigir só destravando com a senha de um
+// supervisor/super admin (mesmo mecanismo de admin/oportunidade.php).
+$stTrava = $db->prepare("SELECT 1 FROM oportunidades o WHERE o.cliente_id = ? AND (o.etapa = 'fechado'
+    OR EXISTS (SELECT 1 FROM contratos c WHERE c.oportunidade_id = o.id AND c.tipo = 'compra' AND c.status = 'assinado')) LIMIT 1");
+$stTrava->execute([$id]);
+$clienteComPastaFechada = (bool)$stTrava->fetchColumn();
+$destravarAlvo = ['tipo' => 'cliente', 'id' => (int)$id];
+$destravarAtivo = edicaoDestravada('cliente', (int)$id);
+$clienteTravado = $clienteComPastaFechada && !$destravarAtivo;
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!validateCSRF($_POST['csrf_token'] ?? '')) {
         $erro = 'Sessão expirada, recarregue a página e tente de novo.';
+    } elseif (($_POST['acao'] ?? '') === 'destravar_edicao' && !in_array($_SESSION['admin_perfil'], ['supervisor', 'financeiro'], true)) {
+        $rD = destravarEdicaoComSenhaSupervisor('cliente', (int)$id, (int)($_POST['supervisor_id'] ?? 0), (string)($_POST['senha_supervisor'] ?? ''));
+        if ($rD['ok']) { header('Location: /admin/cliente_detalhe.php?id=' . (int)$id); exit; }
+        $erro = $rD['erro'];
+    } elseif ($clienteTravado && ($_POST['acao'] ?? 'salvar') === 'salvar') {
+        http_response_code(403);
+        $erro = '🔒 Pasta fechada — os dados do cliente não podem mais ser alterados. Pra corrigir, destrave com a senha do supervisor.';
+        auditoriaRegistrar('edicao_bloqueada_contrato', (int)$_SESSION['admin_id'], (string)$_SESSION['admin_nome'], 'cliente', $id,
+            'Edição do cadastro bloqueada (pasta fechada).');
     } elseif (in_array($_SESSION['admin_perfil'], ['supervisor', 'financeiro'], true)) {
         // 18/09/2026, "financeiro tem ter acesso ao clientes" — liberado só
         // pra CONSULTAR (ex: conferir contato de quem está com conta
@@ -202,8 +223,11 @@ $convertido = (bool)array_filter($oportunidades, fn($op) => $op['etapa'] === 'fe
         <input type="hidden" name="acao" value="atualizar_foto_whatsapp">
         <button type="submit" style="margin-top:0;padding:5px 12px;font-size:13px">🔄 Atualizar nome/foto do WhatsApp</button>
     </form>
-    <form method="post">
+    <?php if ($clienteTravado): ?><div class="aviso-travado" style="margin-bottom:12px;padding:12px 14px;border-radius:10px;background:var(--laranja-bg);border-left:4px solid var(--laranja)">🔒 <strong>Pasta fechada</strong> — os dados do cliente estão travados e não podem mais ser alterados. Pra corrigir, peça a senha do supervisor.</div><?php endif; ?>
+    <?php if ($clienteComPastaFechada): include __DIR__ . '/_destravar_edicao.php'; endif; ?>
+    <form method="post"<?= $clienteTravado ? ' class="form-travado" style="opacity:.55" title="Pasta fechada — dados travados"' : '' ?>>
         <?= csrfField() ?>
+        <?php if ($clienteTravado): ?><fieldset disabled style="border:0;padding:0;margin:0;min-width:0"><?php endif; ?>
         <div class="grid-2">
             <div>
                 <label>Nome completo</label>
@@ -236,6 +260,7 @@ $convertido = (bool)array_filter($oportunidades, fn($op) => $op['etapa'] === 'fe
         <p><small>Origem: <?= e($cliente['canal_origem'] ?: 'direto') ?>
            <?= $cliente['campanha_origem'] ? ' · ' . e($cliente['campanha_origem']) : '' ?></small></p>
         <button type="submit">Salvar</button>
+        <?php if ($clienteTravado): ?></fieldset><?php endif; ?>
     </form>
 </div>
 

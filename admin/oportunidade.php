@@ -51,7 +51,10 @@ const COMPRA_ACOES_TRAVADAS = ['atualizar_veiculo', 'atualizar_contrato', 'gerar
 $compraContratoAssinado = (bool)getDB()->query("SELECT 1 FROM contratos WHERE oportunidade_id = " . (int)$id . " AND tipo = 'compra' AND status = 'assinado'")->fetchColumn();
 $destravarAlvo = ['tipo' => 'oportunidade', 'id' => (int)$id];
 $destravarAtivo = edicaoDestravada('oportunidade', (int)$id); // 20/11/2026 — liberado com senha do supervisor
-$compraTravada = ($op['etapa'] === 'fechado' || $compraContratoAssinado) && ($_SESSION['admin_perfil'] ?? '') !== 'super_admin' && !$destravarAtivo;
+// 29/12/2026, "cliente pasta fecha travar todos dados só senha" — vale pra
+// todo perfil, super admin inclusive: pra corrigir, destrava com a senha
+// (o super admin pode usar a própria).
+$compraTravada = ($op['etapa'] === 'fechado' || $compraContratoAssinado) && !$destravarAtivo;
 $compraAcoesTravadas = COMPRA_ACOES_TRAVADAS;
 if ($compraTravada && $op['etapa'] !== 'fechado' && ($_POST['acao'] ?? '') === 'mudar_etapa' && ($_POST['etapa_nova'] ?? '') === 'fechado') {
     $compraAcoesTravadas = array_values(array_diff($compraAcoesTravadas, ['mudar_etapa']));
@@ -101,7 +104,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
               || ($compraTravada && ($_POST['acao'] ?? '') === 'upload_documento_staff' && documentoCompraJaEnviado($id, (string)($_POST['tipo_documento'] ?? '')))) {
         // 27/10/2026, "todos contratos fechados não ter possibilidade de
         // alterar as informações" — compra fechada (contrato assinado) fica
-        // travada; só o super admin corrige. Pendência pós-venda, vistoria,
+        // travada; só com a senha de supervisor/super admin. Pendência pós-venda, vistoria,
         // anexar documento que ainda falta e reenviar/sincronizar continuam.
         http_response_code(403);
         $erro = '🔒 Contrato assinado — os dados não podem mais ser alterados. Pra corrigir, destrave com a senha do supervisor.';
@@ -109,7 +112,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'Ação bloqueada: ' . (string)($_POST['acao'] ?? ''));
     } else {
         $acao = (string)($_POST['acao'] ?? '');
-        if ((($_SESSION['admin_perfil'] ?? '') === 'super_admin' || $destravarAtivo) && ($op['etapa'] === 'fechado' || $compraContratoAssinado)
+        if ($destravarAtivo && ($op['etapa'] === 'fechado' || $compraContratoAssinado)
             && in_array($acao, COMPRA_ACOES_TRAVADAS, true) && $acao !== 'marcar_perdida') {
             auditoriaRegistrar('edicao_contrato_assinado', (int)$_SESSION['admin_id'], (string)$_SESSION['admin_nome'], 'oportunidade', $id,
                 'Ação: ' . $acao . ($destravarAtivo ? " (liberado com senha de {$destravarAtivo['por']})" : ''));
