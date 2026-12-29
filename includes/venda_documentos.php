@@ -477,3 +477,28 @@ function cnhNumeroPreenchido(?string $cnh): bool {
     return strlen(preg_replace('/\D/', '', (string)$cnh)) >= 9;
 }
 
+
+/**
+ * Remove o arquivo anexado errado de um documento da venda (29/12/2026,
+ * "tem como excluir") — volta pra pendente. Não apaga o arquivo no Drive:
+ * "♻️ Aproveitar documentos" pode ter copiado a mesma referência pra outra
+ * venda do mesmo cliente. Contrato de venda e documentos do CRM antigo não.
+ */
+function excluirUploadDocumentoVenda(int $vendaId, string $tipo): array {
+    if (!isset(TIPOS_DOCUMENTOS_COMPRADOR[$tipo]) && !isset(TIPOS_DOCUMENTOS_VENDA_EXTRA[$tipo])) {
+        return ['ok' => false, 'erro' => 'Esse documento não pode ser removido por aqui.'];
+    }
+    $db = getDB();
+    $st = $db->prepare("SELECT arquivo_url, drive_file_id FROM venda_documentos WHERE venda_id = ? AND tipo = ?");
+    $st->execute([$vendaId, $tipo]);
+    $doc = $st->fetch();
+    if (!$doc || (!$doc['arquivo_url'] && !$doc['drive_file_id'])) {
+        return ['ok' => false, 'erro' => 'Esse documento ainda não tem nenhum arquivo enviado.'];
+    }
+    $db->prepare("UPDATE venda_documentos SET arquivo_url = '', drive_file_id = '', enviado_pelo_cliente = 0, dados_confirmados = 0,
+                  updated_at = datetime('now','localtime') WHERE venda_id = ? AND tipo = ?")->execute([$vendaId, $tipo]);
+    if (isset(TIPOS_DOCUMENTOS_COMPRADOR[$tipo])) {
+        $db->prepare("UPDATE vendas SET documentos_confirmados_em = NULL WHERE id = ?")->execute([$vendaId]);
+    }
+    return ['ok' => true, 'erro' => null];
+}

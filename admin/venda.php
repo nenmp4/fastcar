@@ -50,7 +50,7 @@ const VENDA_ACOES_TRAVADAS = ['vincular_veiculo', 'atualizar_comprador', 'atuali
     'salvar_bem_troca', 'gerar_parcelamento', 'cancelar_parcelamento', 'gerar_contrato', 'gerar_contrato_preview',
     'excluir_contrato_preview', 'enviar_link_documentos_venda', 'confirmar_documento_staff_venda', 'aproveitar_docs_venda_anterior', 'mudar_etapa',
     'nao_qualificado', 'atualizar_proxima_acao', 'preencher_pelos_documentos', 'salvar_testemunha2', 'salvar_locacao', 'salvar_promissoria', 'salvar_fipe_venda',
-    'salvar_posse', 'trocar_modelo_contrato'];
+    'salvar_posse', 'trocar_modelo_contrato', 'excluir_documento_staff_venda'];
 // 30/10/2026 — trava também com contrato de venda assinado, mesmo antes de
 // virar 'vendido' (concluir/devolução continuam liberados).
 $destravarAlvo = ['tipo' => 'venda', 'id' => (int)$id];
@@ -62,6 +62,15 @@ function documentoVendaJaEnviado(int $vendaId, string $tipo): bool {
                             AND (COALESCE(arquivo_url,'') != '' OR COALESCE(drive_file_id,'') != '')");
     $st->execute([$vendaId, $tipo]);
     return (bool)$st->fetchColumn();
+}
+
+// 29/12/2026, "travar todos documentos depois de pasta fechada": venda
+// Vendida não aceita mais nenhum documento do comprador (nem os que faltam);
+// termos extras (retirada amigável, responsabilidade, débitos) que ainda não
+// existem continuam — são usados depois da venda (devolução, garantia).
+function documentoVendaUploadTravado(array $v, int $vendaId, string $tipo): bool {
+    if (documentoVendaJaEnviado($vendaId, $tipo)) return true;
+    return $v['etapa'] === 'vendido' && !isset(TIPOS_DOCUMENTOS_VENDA_EXTRA[$tipo]);
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -77,7 +86,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         http_response_code(403);
         $erro = 'Perfil de supervisão só acompanha, não altera negociações.';
     } elseif ($vendaTravada && in_array((string)($_POST['acao'] ?? ''), VENDA_ACOES_TRAVADAS, true)
-              || ($vendaTravada && ($_POST['acao'] ?? '') === 'upload_documento_staff_venda' && documentoVendaJaEnviado($id, (string)($_POST['tipo_documento'] ?? '')))) {
+              || ($vendaTravada && ($_POST['acao'] ?? '') === 'upload_documento_staff_venda' && documentoVendaUploadTravado($v, $id, (string)($_POST['tipo_documento'] ?? '')))) {
         // 27/10/2026, "todos contratos fechados não ter possibilidade de
         // alterar as informações" — venda concluída fica travada; só o
         // super admin corrige. Devolução do veículo, cobrança Asaas pós-
@@ -607,6 +616,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     } else {
                         $erro = $resultado['erro'] ?? 'Falha ao anexar documento.';
                     }
+                }
+            } elseif ($acao === 'excluir_documento_staff_venda') {
+                $tipoDocExcluir = (string)($_POST['tipo_documento'] ?? '');
+                $rEx = excluirUploadDocumentoVenda($id, $tipoDocExcluir);
+                if ($rEx['ok']) {
+                    $labelEx = (TIPOS_DOCUMENTOS_COMPRADOR + TIPOS_DOCUMENTOS_VENDA_EXTRA)[$tipoDocExcluir] ?? $tipoDocExcluir;
+                    auditoriaRegistrar('documento_excluido', (int)$_SESSION['admin_id'], (string)$_SESSION['admin_nome'], 'venda', $id, "Documento \"{$labelEx}\" removido (anexo errado).");
+                    $sucesso = 'Documento removido — pode anexar o arquivo certo agora.';
+                } else {
+                    $erro = $rEx['erro'];
                 }
             } elseif ($acao === 'preencher_pelos_documentos') {
                 $rp = preencherCompradorPelosDocumentos($id);
@@ -1502,7 +1521,15 @@ $percentualFipe = ($v['valor_fipe_referencia'] && $v['preco_venda'])
                     <?php endif; ?>
                 </td>
                 <td><?= $doc ? ($doc['enviado_pelo_cliente'] ? 'comprador' : 'equipe') : '—' ?></td>
-                <td><?= $temArquivo ? '<a href="/admin/ver_documento_venda.php?id=' . (int)$doc['id'] . '" target="_blank">ver</a>' : '' ?></td>
+                <td><?= $temArquivo ? '<a href="/admin/ver_documento_venda.php?id=' . (int)$doc['id'] . '" target="_blank">ver</a>' : '' ?>
+                    <?php if ($temArquivo && $_SESSION['admin_perfil'] !== 'supervisor'): ?>
+                        <form method="post" class="inline" style="display:inline-block;margin-left:6px" onsubmit="return confirmarAcao(this, 'Remover o arquivo enviado em \'<?= e(addslashes($label)) ?>\'? Volta pra pendente, pra anexar o arquivo certo depois.');">
+                            <?= csrfField() ?>
+                            <input type="hidden" name="acao" value="excluir_documento_staff_venda">
+                            <input type="hidden" name="tipo_documento" value="<?= e($tipo) ?>">
+                            <button type="submit" class="btn-texto perigo" style="font-size:11.5px">🗑️ excluir</button>
+                        </form>
+                    <?php endif; ?></td>
             </tr>
         <?php endforeach; ?>
         <?php foreach (TIPOS_DOCUMENTOS_VENDA_CONTRATO as $tipo => $label): ?>
@@ -1548,6 +1575,14 @@ $percentualFipe = ($v['valor_fipe_referencia'] && $v['preco_venda'])
                 <td><?= $temArquivo ? 'equipe' : '—' ?></td>
                 <td>
                     <?= $temArquivo ? '<a href="/admin/ver_documento_venda.php?id=' . (int)$doc['id'] . '" target="_blank">ver</a>' : '' ?>
+                    <?php if ($temArquivo && $_SESSION['admin_perfil'] !== 'supervisor'): ?>
+                        <form method="post" class="inline" style="display:inline-block;margin-left:6px" onsubmit="return confirmarAcao(this, 'Remover o arquivo enviado em \'<?= e(addslashes($label)) ?>\'? Volta pra pendente, pra anexar o arquivo certo depois.');">
+                            <?= csrfField() ?>
+                            <input type="hidden" name="acao" value="excluir_documento_staff_venda">
+                            <input type="hidden" name="tipo_documento" value="<?= e($tipo) ?>">
+                            <button type="submit" class="btn-texto perigo" style="font-size:11.5px">🗑️ excluir</button>
+                        </form>
+                    <?php endif; ?>
                     <?php if ($tipo === 'termo_debitos_veiculo'): ?>
                         <?php $debitosSugeridos = (float)($v['debito_ipva'] ?? 0) + (float)($v['debito_licenciamento'] ?? 0) + (float)($v['debito_multas'] ?? 0); ?>
                         <details style="display:inline-block;margin-left:6px">
@@ -1584,7 +1619,7 @@ $percentualFipe = ($v['valor_fipe_referencia'] && $v['preco_venda'])
             <input type="hidden" name="acao" value="upload_documento_staff_venda">
             <label>Anexar documento manualmente</label>
             <select name="tipo_documento">
-                <?php foreach (TIPOS_DOCUMENTOS_COMPRADOR + TIPOS_DOCUMENTOS_VENDA_EXTRA as $tipo => $label): ?>
+                <?php foreach (TIPOS_DOCUMENTOS_COMPRADOR + TIPOS_DOCUMENTOS_VENDA_EXTRA as $tipo => $label): if ($vendaTravada && documentoVendaUploadTravado($v, $id, $tipo)) continue; ?>
                     <option value="<?= e($tipo) ?>"><?= e($label) ?></option>
                 <?php endforeach; ?>
             </select>

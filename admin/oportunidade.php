@@ -101,7 +101,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         http_response_code(403);
         $erro = 'Perfil de supervisão só acompanha, não altera oportunidades.';
     } elseif ($compraTravada && in_array((string)($_POST['acao'] ?? ''), $compraAcoesTravadas, true)
-              || ($compraTravada && ($_POST['acao'] ?? '') === 'upload_documento_staff' && documentoCompraJaEnviado($id, (string)($_POST['tipo_documento'] ?? '')))) {
+              || ($compraTravada && ($_POST['acao'] ?? '') === 'upload_documento_staff' && ($op['etapa'] === 'fechado' || documentoCompraJaEnviado($id, (string)($_POST['tipo_documento'] ?? ''))))) {
         // 27/10/2026, "todos contratos fechados não ter possibilidade de
         // alterar as informações" — compra fechada (contrato assinado) fica
         // travada; só com a senha de supervisor/super admin. Pendência pós-venda, vistoria,
@@ -1369,18 +1369,22 @@ $linkDocumentos = rtrim(getConfig('app_base_url') ?: (($_SERVER['HTTPS'] ?? '') 
         </tbody>
     </table>
 
+    <?php if ($compraTravada && $op['etapa'] === 'fechado'): ?>
+    <p style="margin-top:12px"><small>🔒 Pasta fechada — documentos travados (não dá pra anexar, trocar nem excluir). Pra corrigir, destrave com a senha do supervisor. Procuração/boleto/termo de quitação: pelo Departamento de quitação.</small></p>
+    <?php else: ?>
     <form method="post" enctype="multipart/form-data" style="margin-top:12px">
         <?= csrfField() ?>
         <input type="hidden" name="acao" value="upload_documento_staff">
         <label>Anexar documento manualmente</label>
         <select name="tipo_documento">
-            <?php foreach (TIPOS_DOCUMENTOS_CLIENTE + TIPOS_DOCUMENTOS_FECHAMENTO as $tipo => $label): ?>
+            <?php foreach (TIPOS_DOCUMENTOS_CLIENTE + TIPOS_DOCUMENTOS_FECHAMENTO as $tipo => $label): if ($compraTravada && documentoCompraJaEnviado($id, $tipo)) continue; ?>
                 <option value="<?= e($tipo) ?>"><?= e($label) ?></option>
             <?php endforeach; ?>
         </select>
         <input type="file" name="arquivo" accept="image/jpeg,image/png,image/webp,application/pdf" style="margin-top:8px">
         <button type="submit">Anexar</button>
     </form>
+    <?php endif; ?>
 </div>
 
 <div class="grid-2" data-passo="6" data-aba="📅 Andamento">
