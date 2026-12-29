@@ -29,7 +29,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $opId = (int)($_POST['oportunidade_id'] ?? 0);
     $acao = (string)($_POST['acao'] ?? '');
     $v = $opId ? quitacaoBuscarVeiculo($opId) : null;
-    if (!$podeAgir) {
+    // 29/12/2026, "todas informações já preenchida trava tudo" — a pasta já
+    // está fechada: campo já preenchido e documento já enviado não mudam
+    // sem a senha do supervisor (mesmo destrave da pasta de compra).
+    $qtDestravado = $opId ? edicaoDestravada('oportunidade', $opId) : null;
+    if ($podeAgir && $acao === 'destravar_edicao' && $id && validateCSRF($_POST['csrf_token'] ?? '')) {
+        $rD = destravarEdicaoComSenhaSupervisor('oportunidade', $id, (int)($_POST['supervisor_id'] ?? 0), (string)($_POST['senha_supervisor'] ?? ''));
+        if ($rD['ok']) { header('Location: /admin/quitacao.php?id=' . $id); exit; }
+        $erro = $rD['erro'];
+    } elseif (!$podeAgir) {
         http_response_code(403);
         exit('Seu perfil só acompanha o Departamento de quitação.');
     } elseif (!validateCSRF($_POST['csrf_token'] ?? '')) {
@@ -43,6 +51,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $parcela = valorMonetario($_POST['valor_parcela'] ?? null);
         $restantes = ($_POST['parcelas_restantes'] ?? '') === '' ? null : max(0, (int)$_POST['parcelas_restantes']);
         $atraso = max(0, (int)($_POST['parcelas_atraso'] ?? 0));
+        if (!$qtDestravado) {
+            // Sem destrave: só preenche o que está vazio; o que já tem valor fica.
+            $vz = fn($x) => $x === null || $x === '' || (is_numeric($x) && (float)$x == 0.0);
+            $mudou = [];
+            foreach (['banco_financiamento' => $banco, 'contrato_financiamento_numero' => $num, 'saldo_financiamento_atual' => $saldo,
+                      'valor_parcela' => $parcela, 'parcelas_restantes' => $restantes, 'parcelas_atraso' => $atraso] as $c => $novo) {
+                if (!$vz($v[$c] ?? null) && (string)$v[$c] !== (string)$novo && !(is_numeric($v[$c]) && is_numeric($novo) && (float)$v[$c] == (float)$novo)) $mudou[] = $c;
+            }
+            if ($mudou) {
+                http_response_code(403);
+                auditoriaRegistrar('edicao_bloqueada_contrato', $meId, $meNome, 'oportunidade', $opId, 'Quitação — campos travados: ' . implode(', ', $mudou));
+                $erro = '🔒 Pasta fechada — dado já preenchido não pode ser alterado. Pra corrigir, destrave com a senha do supervisor.';
+            }
+        } else {
+            auditoriaRegistrar('edicao_contrato_assinado', $meId, $meNome, 'oportunidade', $opId, 'Quitação — financiamento editado (liberado com senha de ' . $qtDestravado['por'] . ')');
+        }
+        if (empty($erro)) {
         $db->prepare("UPDATE oportunidades SET banco_financiamento = ?, contrato_financiamento_numero = ?, saldo_financiamento_atual = ?,
                 valor_parcela = ?, parcelas_restantes = ?, parcelas_atraso = ?, updated_at = datetime('now','localtime') WHERE id = ?")
            ->execute([$banco, $num, $saldo, $parcela, $restantes, $atraso, $opId]);
@@ -51,10 +76,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
            ->execute([$opId, $meId, $obs]);
         auditoriaRegistrar('quitacao_financiamento_editado', $meId, $meNome, 'oportunidade', $opId, $obs);
         $sucesso = 'Dados do financiamento salvos.';
+        }
     } elseif ($acao === 'anexar_documento') {
         $tipo = (string)($_POST['tipo'] ?? '');
+        $stJa = $db->prepare("SELECT 1 FROM oportunidade_documentos WHERE oportunidade_id = ? AND tipo = ? AND (COALESCE(arquivo_url,'') != '' OR COALESCE(drive_file_id,'') != '')");
+        $stJa->execute([$opId, $tipo]);
         if (!in_array($tipo, QUITACAO_DOCUMENTOS_UPLOAD, true)) {
             $erro = 'Tipo de documento inválido.';
+        } elseif (!$qtDestravado && $stJa->fetchColumn()) {
+            http_response_code(403);
+            auditoriaRegistrar('edicao_bloqueada_contrato', $meId, $meNome, 'oportunidade', $opId, 'Quitação — substituir documento travado: ' . $tipo);
+            $erro = '🔒 Esse documento já foi enviado e a pasta está fechada. Pra substituir, destrave com a senha do supervisor.';
         } else {
             garantirLinhasDocumentosObrigatorios($opId);
             $r = salvarUploadDocumento($opId, $tipo, $_FILES['arquivo'] ?? ['error' => UPLOAD_ERR_NO_FILE], false);
@@ -158,6 +190,11 @@ if (isset($_GET['excel'])) {
 
 $det = $id ? quitacaoBuscarVeiculo($id) : null;
 $docs = $det ? quitacaoDocumentosVeiculo($id) : [];
+$destravarAlvo = ['tipo' => 'oportunidade', 'id' => (int)$id];
+$destravarAtivo = $det ? edicaoDestravada('oportunidade', (int)$id) : null;
+$qtTravado = $det && !$destravarAtivo;
+// Campo já preenchido fica só leitura (pasta fechada); vazio dá pra preencher.
+$qtRo = fn($val) => ($qtTravado && $val !== null && $val !== '' && !(is_numeric($val) && (float)$val == 0.0)) ? ' readonly title="🔒 Já preenchido — pasta fechada"' : '';
 $historico = [];
 if ($det) {
     $st = $db->prepare("SELECT h.created_at, h.observacao, u.nome FROM oportunidade_historico h LEFT JOIN usuarios u ON u.id = h.responsavel_id
@@ -256,25 +293,27 @@ $tbPai = $det ? ['Quitação', '/admin/quitacao.php'] : null;
 <div class="grid-2">
 <div class="card">
     <h3>💳 Financiamento</h3>
+    <?php if ($podeAgir && $qtTravado): ?><div class="aviso-travado" style="margin-bottom:10px;padding:10px 12px;border-radius:10px;background:var(--laranja-bg);border-left:4px solid var(--laranja)">🔒 <strong>Pasta fechada</strong> — o que já está preenchido fica travado; dá pra preencher só o que está vazio. Documento já enviado não é substituído.</div><?php endif; ?>
+    <?php if ($podeAgir): include __DIR__ . '/_destravar_edicao.php'; endif; ?>
     <form method="post">
         <?= csrfField() ?>
         <input type="hidden" name="acao" value="salvar_financiamento">
         <input type="hidden" name="oportunidade_id" value="<?= (int)$id ?>">
         <fieldset <?= $podeAgir ? '' : 'disabled' ?> style="border:0;padding:0;margin:0">
         <label>Banco</label>
-        <input type="text" name="banco_financiamento" value="<?= e($det['banco_financiamento']) ?>">
+        <input type="text" name="banco_financiamento"<?= $qtRo($det['banco_financiamento']) ?> value="<?= e($det['banco_financiamento']) ?>">
         <label>Nº do contrato de financiamento</label>
-        <input type="text" name="contrato_financiamento_numero" value="<?= e($det['contrato_financiamento_numero']) ?>">
+        <input type="text" name="contrato_financiamento_numero"<?= $qtRo($det['contrato_financiamento_numero']) ?> value="<?= e($det['contrato_financiamento_numero']) ?>">
         <label>Saldo devedor atual (R$)</label>
-        <input type="text" inputmode="decimal" name="saldo_financiamento_atual" value="<?= $det['saldo_financiamento_atual'] !== null ? e(number_format((float)$det['saldo_financiamento_atual'], 2, ',', '.')) : '' ?>">
+        <input type="text" inputmode="decimal" name="saldo_financiamento_atual"<?= $qtRo($det['saldo_financiamento_atual']) ?> value="<?= $det['saldo_financiamento_atual'] !== null ? e(number_format((float)$det['saldo_financiamento_atual'], 2, ',', '.')) : '' ?>">
         <div class="grid-2">
             <div><label>Valor da parcela (R$)</label>
-                <input type="text" inputmode="decimal" name="valor_parcela" value="<?= $det['valor_parcela'] !== null ? e(number_format((float)$det['valor_parcela'], 2, ',', '.')) : '' ?>"></div>
+                <input type="text" inputmode="decimal" name="valor_parcela"<?= $qtRo($det['valor_parcela']) ?> value="<?= $det['valor_parcela'] !== null ? e(number_format((float)$det['valor_parcela'], 2, ',', '.')) : '' ?>"></div>
             <div><label>Parcelas restantes</label>
-                <input type="number" inputmode="numeric" min="0" name="parcelas_restantes" value="<?= $det['parcelas_restantes'] !== null ? (int)$det['parcelas_restantes'] : '' ?>"></div>
+                <input type="number" inputmode="numeric" min="0" name="parcelas_restantes"<?= $qtRo($det['parcelas_restantes']) ?> value="<?= $det['parcelas_restantes'] !== null ? (int)$det['parcelas_restantes'] : '' ?>"></div>
         </div>
         <label>Parcelas em atraso</label>
-        <input type="number" inputmode="numeric" min="0" name="parcelas_atraso" value="<?= (int)$det['parcelas_atraso'] ?>">
+        <input type="number" inputmode="numeric" min="0" name="parcelas_atraso"<?= $qtRo($det['parcelas_atraso']) ?> value="<?= (int)$det['parcelas_atraso'] ?>">
         <?php if ($podeAgir): ?><button type="submit">💾 Salvar</button><?php endif; ?>
         </fieldset>
     </form>
@@ -296,11 +335,11 @@ $tbPai = $det ? ['Quitação', '/admin/quitacao.php'] : null;
         <input type="hidden" name="oportunidade_id" value="<?= (int)$id ?>">
         <label>Anexar documento</label>
         <select name="tipo">
-            <?php foreach (QUITACAO_DOCUMENTOS_UPLOAD as $t): ?><option value="<?= e($t) ?>"><?= e(QUITACAO_DOCUMENTOS[$t]) ?></option><?php endforeach; ?>
+            <?php foreach (QUITACAO_DOCUMENTOS_UPLOAD as $t): if ($qtTravado && !empty($docs[$t]['doc'])) continue; ?><option value="<?= e($t) ?>"><?= e(QUITACAO_DOCUMENTOS[$t]) ?></option><?php endforeach; ?>
         </select>
         <input type="file" name="arquivo" accept="image/*,application/pdf" required>
         <button type="submit">⬆️ Enviar</button>
-        <small>Enviar de novo um tipo que já existe substitui o arquivo anterior.</small>
+        <small><?= $qtTravado ? '🔒 Só aparecem os documentos que ainda faltam.' : 'Enviar de novo um tipo que já existe substitui o arquivo anterior.' ?></small>
     </form>
     <?php endif; ?>
 </div>

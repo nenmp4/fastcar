@@ -55,7 +55,8 @@ const VENDA_ACOES_TRAVADAS = ['vincular_veiculo', 'atualizar_comprador', 'atuali
 // virar 'vendido' (concluir/devolução continuam liberados).
 $destravarAlvo = ['tipo' => 'venda', 'id' => (int)$id];
 $destravarAtivo = edicaoDestravada('venda', (int)$id); // 20/11/2026 — liberado com senha do supervisor
-$vendaTravada = ($v['etapa'] === 'vendido' || ($contratoVendaAssinado && $v['etapa'] !== 'cancelada')) && ($_SESSION['admin_perfil'] ?? '') !== 'super_admin' && !$destravarAtivo;
+// 29/12/2026, "todas informações vendas compras tudo travado" — super admin também precisa da senha.
+$vendaTravada = ($v['etapa'] === 'vendido' || ($contratoVendaAssinado && $v['etapa'] !== 'cancelada')) && !$destravarAtivo;
 function documentoVendaJaEnviado(int $vendaId, string $tipo): bool {
     $st = getDB()->prepare("SELECT 1 FROM venda_documentos WHERE venda_id = ? AND tipo = ?
                             AND (COALESCE(arquivo_url,'') != '' OR COALESCE(drive_file_id,'') != '')");
@@ -87,7 +88,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'Ação bloqueada: ' . (string)($_POST['acao'] ?? ''));
     } else {
         $acao = (string)($_POST['acao'] ?? '');
-        if ((($_SESSION['admin_perfil'] ?? '') === 'super_admin' || $destravarAtivo) && ($v['etapa'] === 'vendido' || $contratoVendaAssinado)
+        if ($destravarAtivo && ($v['etapa'] === 'vendido' || $contratoVendaAssinado)
             && in_array($acao, VENDA_ACOES_TRAVADAS, true)) {
             auditoriaRegistrar('edicao_contrato_assinado', (int)$_SESSION['admin_id'], (string)$_SESSION['admin_nome'], 'venda', $id,
                 'Ação: ' . $acao . ($destravarAtivo ? " (liberado com senha de {$destravarAtivo['por']})" : ''));
