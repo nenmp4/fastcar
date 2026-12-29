@@ -87,6 +87,15 @@ function documentoCompraJaEnviado(int $opId, string $tipo): bool {
     return (bool)$st->fetchColumn();
 }
 
+// 29/12/2026, "travar todos documentos depois de pasta fechada" + "subir
+// procurações, tem deixar livre": pasta fechada só aceita os documentos
+// pós-venda que ainda faltam (procuração, boleto e termo de quitação).
+const COMPRA_DOCS_LIVRES_FECHADA = ['procuracao', 'boleto_quitacao', 'termo_quitacao'];
+function documentoCompraUploadTravado(array $op, int $opId, string $tipo): bool {
+    if (documentoCompraJaEnviado($opId, $tipo)) return true;
+    return $op['etapa'] === 'fechado' && !in_array($tipo, COMPRA_DOCS_LIVRES_FECHADA, true);
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!validateCSRF($_POST['csrf_token'] ?? '')) {
         $erro = 'Sessão expirada, recarregue a página e tente de novo.';
@@ -101,7 +110,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         http_response_code(403);
         $erro = 'Perfil de supervisão só acompanha, não altera oportunidades.';
     } elseif ($compraTravada && in_array((string)($_POST['acao'] ?? ''), $compraAcoesTravadas, true)
-              || ($compraTravada && ($_POST['acao'] ?? '') === 'upload_documento_staff' && ($op['etapa'] === 'fechado' || documentoCompraJaEnviado($id, (string)($_POST['tipo_documento'] ?? ''))))) {
+              || ($compraTravada && ($_POST['acao'] ?? '') === 'upload_documento_staff' && documentoCompraUploadTravado($op, $id, (string)($_POST['tipo_documento'] ?? '')))) {
         // 27/10/2026, "todos contratos fechados não ter possibilidade de
         // alterar as informações" — compra fechada (contrato assinado) fica
         // travada; só com a senha de supervisor/super admin. Pendência pós-venda, vistoria,
@@ -1369,15 +1378,17 @@ $linkDocumentos = rtrim(getConfig('app_base_url') ?: (($_SERVER['HTTPS'] ?? '') 
         </tbody>
     </table>
 
+    <?php $docsLivresFaltando = $compraTravada && $op['etapa'] === 'fechado' ? array_filter(COMPRA_DOCS_LIVRES_FECHADA, fn($t) => !documentoCompraJaEnviado($id, $t)) : []; ?>
     <?php if ($compraTravada && $op['etapa'] === 'fechado'): ?>
-    <p style="margin-top:12px"><small>🔒 Pasta fechada — documentos travados (não dá pra anexar, trocar nem excluir). Pra corrigir, destrave com a senha do supervisor. Procuração/boleto/termo de quitação: pelo Departamento de quitação.</small></p>
-    <?php else: ?>
+    <p style="margin-top:12px"><small>🔒 Pasta fechada — documentos já enviados ficam travados (não dá pra trocar nem excluir) e só dá pra anexar procuração, boleto e termo de quitação que ainda faltam. Pra corrigir, destrave com a senha do supervisor.</small></p>
+    <?php endif; ?>
+    <?php if (!($compraTravada && $op['etapa'] === 'fechado') || $docsLivresFaltando): ?>
     <form method="post" enctype="multipart/form-data" style="margin-top:12px">
         <?= csrfField() ?>
         <input type="hidden" name="acao" value="upload_documento_staff">
         <label>Anexar documento manualmente</label>
         <select name="tipo_documento">
-            <?php foreach (TIPOS_DOCUMENTOS_CLIENTE + TIPOS_DOCUMENTOS_FECHAMENTO as $tipo => $label): if ($compraTravada && documentoCompraJaEnviado($id, $tipo)) continue; ?>
+            <?php foreach (TIPOS_DOCUMENTOS_CLIENTE + TIPOS_DOCUMENTOS_FECHAMENTO as $tipo => $label): if ($compraTravada && documentoCompraUploadTravado($op, $id, $tipo)) continue; ?>
                 <option value="<?= e($tipo) ?>"><?= e($label) ?></option>
             <?php endforeach; ?>
         </select>
