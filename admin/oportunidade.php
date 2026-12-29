@@ -92,6 +92,7 @@ function documentoCompraJaEnviado(int $opId, string $tipo): bool {
 // pós-venda que ainda faltam (procuração, boleto e termo de quitação).
 const COMPRA_DOCS_LIVRES_FECHADA = ['procuracao', 'boleto_quitacao', 'termo_quitacao'];
 function documentoCompraUploadTravado(array $op, int $opId, string $tipo): bool {
+    if (in_array($tipo, COMPRA_DOCS_LIVRES_FECHADA, true)) return false; // "deixar troca livre"
     if (documentoCompraJaEnviado($opId, $tipo)) return true;
     return $op['etapa'] === 'fechado' && !in_array($tipo, COMPRA_DOCS_LIVRES_FECHADA, true);
 }
@@ -1378,9 +1379,9 @@ $linkDocumentos = rtrim(getConfig('app_base_url') ?: (($_SERVER['HTTPS'] ?? '') 
         </tbody>
     </table>
 
-    <?php $docsLivresFaltando = $compraTravada && $op['etapa'] === 'fechado' ? array_filter(COMPRA_DOCS_LIVRES_FECHADA, fn($t) => !documentoCompraJaEnviado($id, $t)) : []; ?>
+    <?php $docsLivresFaltando = $compraTravada && $op['etapa'] === 'fechado' ? COMPRA_DOCS_LIVRES_FECHADA : []; ?>
     <?php if ($compraTravada && $op['etapa'] === 'fechado'): ?>
-    <p style="margin-top:12px"><small>🔒 Pasta fechada — documentos já enviados ficam travados (não dá pra trocar nem excluir) e só dá pra anexar procuração, boleto e termo de quitação que ainda faltam. Pra corrigir, destrave com a senha do supervisor.</small></p>
+    <p style="margin-top:12px"><small>🔒 Pasta fechada — documentos já enviados ficam travados (não dá pra trocar nem excluir) e procuração, boleto e termo de quitação continuam livres (anexar ou trocar). Pra corrigir, destrave com a senha do supervisor.</small></p>
     <?php endif; ?>
     <?php if (!($compraTravada && $op['etapa'] === 'fechado') || $docsLivresFaltando): ?>
     <form method="post" enctype="multipart/form-data" style="margin-top:12px">

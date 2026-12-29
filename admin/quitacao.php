@@ -83,7 +83,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $stJa->execute([$opId, $tipo]);
         if (!in_array($tipo, QUITACAO_DOCUMENTOS_UPLOAD, true)) {
             $erro = 'Tipo de documento inválido.';
-        } elseif (!$qtDestravado && $stJa->fetchColumn()) {
+        } elseif (!$qtDestravado && !in_array($tipo, ['procuracao', 'boleto_quitacao', 'termo_quitacao'], true) && $stJa->fetchColumn()) {
             http_response_code(403);
             auditoriaRegistrar('edicao_bloqueada_contrato', $meId, $meNome, 'oportunidade', $opId, 'Quitação — substituir documento travado: ' . $tipo);
             $erro = '🔒 Esse documento já foi enviado e a pasta está fechada. Pra substituir, destrave com a senha do supervisor.';
@@ -335,7 +335,7 @@ $tbPai = $det ? ['Quitação', '/admin/quitacao.php'] : null;
         <input type="hidden" name="oportunidade_id" value="<?= (int)$id ?>">
         <label>Anexar documento</label>
         <select name="tipo">
-            <?php foreach (QUITACAO_DOCUMENTOS_UPLOAD as $t): if ($qtTravado && !empty($docs[$t]['doc'])) continue; ?><option value="<?= e($t) ?>"><?= e(QUITACAO_DOCUMENTOS[$t]) ?></option><?php endforeach; ?>
+            <?php foreach (QUITACAO_DOCUMENTOS_UPLOAD as $t): if ($qtTravado && !empty($docs[$t]['doc']) && !in_array($t, ['procuracao', 'boleto_quitacao', 'termo_quitacao'], true)) continue; ?><option value="<?= e($t) ?>"><?= e(QUITACAO_DOCUMENTOS[$t]) ?></option><?php endforeach; ?>
         </select>
         <input type="file" name="arquivo" accept="image/*,application/pdf" required>
         <button type="submit">⬆️ Enviar</button>
