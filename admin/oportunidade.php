@@ -507,9 +507,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 } elseif (empty($_FILES['arquivo']) || ($_FILES['arquivo']['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
                     $erro = 'Selecione um arquivo pra enviar.';
                 } else {
+                    $docJaTinha = documentoCompraJaEnviado($id, $tipoDoc);
                     $resultado = salvarUploadDocumento($id, $tipoDoc, $_FILES['arquivo'], false);
                     if ($resultado['ok']) {
-                        $sucesso = 'Documento anexado.';
+                        $sucesso = $docJaTinha ? 'Documento substituído.' : 'Documento anexado.';
                         // 01/10/2026, pedido direto logo depois de
                         // implementar a exclusão de documento errado
                         // ("Registrar esse documento em auditoria") —
@@ -522,7 +523,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         // mostrado na tela — a auditoria registra o FATO
                         // "fulano anexou X", nunca decide se estava certo).
                         $labelDocAnexado = (TIPOS_DOCUMENTOS_CLIENTE + TIPOS_DOCUMENTOS_FECHAMENTO)[$tipoDoc] ?? $tipoDoc;
-                        auditoriaRegistrar('documento_anexado', (int)$_SESSION['admin_id'], (string)$_SESSION['admin_nome'], 'oportunidade', $id, "Documento \"{$labelDocAnexado}\" anexado manualmente.");
+                        auditoriaRegistrar('documento_anexado', (int)$_SESSION['admin_id'], (string)$_SESSION['admin_nome'], 'oportunidade', $id, "Documento \"{$labelDocAnexado}\" " . ($docJaTinha ? 'substituído' : 'anexado') . ' manualmente'
+                            . ($op['etapa'] === 'fechado' ? ' (pasta fechada)' : '') . ($destravarAtivo ? " (liberado com senha de {$destravarAtivo['por']})" : '') . '.');
                         // Mesma extração por IA do wizard público (includes/extracao_documentos.php)
                         // — anexado pelo consultor (ex: foto que o cliente mandou no
                         // WhatsApp) já sai pré-preenchido, o cliente só confirma

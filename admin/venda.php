@@ -593,9 +593,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 } elseif (!$v['oportunidade_id']) {
                     $erro = 'Vincule um veículo da frota antes de anexar documentos.';
                 } else {
+                    $docJaTinha = documentoVendaJaEnviado($id, $tipoDoc);
                     $resultado = salvarUploadDocumentoVenda($id, $tipoDoc, $_FILES['arquivo'], false);
                     if ($resultado['ok']) {
-                        $sucesso = 'Documento anexado.';
+                        $sucesso = $docJaTinha ? 'Documento substituído.' : 'Documento anexado.';
+                        $labelDocAnexado = (TIPOS_DOCUMENTOS_COMPRADOR + TIPOS_DOCUMENTOS_VENDA_EXTRA)[$tipoDoc] ?? $tipoDoc;
+                        auditoriaRegistrar('documento_anexado', (int)$_SESSION['admin_id'], (string)$_SESSION['admin_nome'], 'venda', $id,
+                            "Documento \"{$labelDocAnexado}\" " . ($docJaTinha ? 'substituído' : 'anexado') . ' manualmente'
+                            . ($v['etapa'] === 'vendido' ? ' (venda concluída)' : '') . ($destravarAtivo ? " (liberado com senha de {$destravarAtivo['por']})" : '') . '.');
                         // Mesma extração por IA e mesma proteção contra
                         // documento no slot errado do lado de compra (ver
                         // admin/oportunidade.php, ação upload_documento_staff).

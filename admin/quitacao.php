@@ -81,9 +81,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $tipo = (string)($_POST['tipo'] ?? '');
         $stJa = $db->prepare("SELECT 1 FROM oportunidade_documentos WHERE oportunidade_id = ? AND tipo = ? AND (COALESCE(arquivo_url,'') != '' OR COALESCE(drive_file_id,'') != '')");
         $stJa->execute([$opId, $tipo]);
+        $qtJaTinha = (bool)$stJa->fetchColumn();
         if (!in_array($tipo, QUITACAO_DOCUMENTOS_UPLOAD, true)) {
             $erro = 'Tipo de documento inválido.';
-        } elseif (!$qtDestravado && !in_array($tipo, ['procuracao', 'boleto_quitacao', 'termo_quitacao'], true) && $stJa->fetchColumn()) {
+        } elseif (!$qtDestravado && !in_array($tipo, ['procuracao', 'boleto_quitacao', 'termo_quitacao'], true) && $qtJaTinha) {
             http_response_code(403);
             auditoriaRegistrar('edicao_bloqueada_contrato', $meId, $meNome, 'oportunidade', $opId, 'Quitação — substituir documento travado: ' . $tipo);
             $erro = '🔒 Esse documento já foi enviado e a pasta está fechada. Pra substituir, destrave com a senha do supervisor.';
@@ -92,7 +93,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $r = salvarUploadDocumento($opId, $tipo, $_FILES['arquivo'] ?? ['error' => UPLOAD_ERR_NO_FILE], false);
             if ($r['ok'] ?? false) {
                 auditoriaRegistrar('documento_anexado', $meId, $meNome, 'oportunidade', $opId,
-                    'Documento "' . QUITACAO_DOCUMENTOS[$tipo] . '" anexado pelo Departamento de quitação.');
+                    'Documento "' . QUITACAO_DOCUMENTOS[$tipo] . '" ' . ($qtJaTinha ? 'substituído' : 'anexado') . ' pelo Departamento de quitação'
+                    . ($qtDestravado ? " (liberado com senha de {$qtDestravado['por']})" : '') . '.');
                 $sucesso = QUITACAO_DOCUMENTOS[$tipo] . ' anexado.';
             } else {
                 $erro = $r['erro'] ?: 'Escolha o arquivo antes de enviar.';
