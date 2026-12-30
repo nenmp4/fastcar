@@ -790,15 +790,24 @@ function asaasGerarCobrancaParceladaVenda(int $vendaId, string $asaasCustomerId,
     // depois do Asaas criar e antes de gravar aqui. Nunca para no meio.
     @ignore_user_abort(true);
     @set_time_limit(300);
-    $r = asaasRequest('POST', '/payments', [
+    // 30/12/2026, "parcelamento não está gerando conforme contrato no Asaas":
+    // pela documentação do Asaas, cobrança parcelada vai SÓ com
+    // installmentCount + installmentValue — 'value' junto é erro/ambíguo.
+    // 1 parcela só não é parcelamento (installmentCount < 2 é recusado):
+    // vira cobrança simples com 'value'.
+    $corpo = [
         'customer' => $asaasCustomerId,
         'billingType' => 'BOLETO', // 30/11/2026, "parcelar sempre gerar em boleto" — boleto mensal (o boleto do Asaas também traz QR Pix)
-        'value' => $valorParcela,
         'dueDate' => $primeiraParcelaData,
         'description' => $descricao,
-        'installmentCount' => $numParcelas,
-        'installmentValue' => $valorParcela,
-    ], 120); // 30/11/2026: criar 50 parcelas passava dos 20s ("timed out after 20000 milliseconds") — e o Asaas criava mesmo assim
+    ];
+    if ($numParcelas >= 2) {
+        $corpo['installmentCount'] = $numParcelas;
+        $corpo['installmentValue'] = round($valorParcela, 2);
+    } else {
+        $corpo['value'] = round($valorParcela, 2);
+    }
+    $r = asaasRequest('POST', '/payments', $corpo, 120); // 30/11/2026: criar 50 parcelas passava dos 20s ("timed out after 20000 milliseconds") — e o Asaas criava mesmo assim
     if (!$r['ok']) {
         // Tempo esgotado não quer dizer que falhou: o Asaas costuma terminar de
         // criar. Antes de desistir, procura o parcelamento desta venda lá.

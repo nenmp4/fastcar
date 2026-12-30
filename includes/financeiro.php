@@ -776,6 +776,8 @@ function finGerarReceitaVendaAssinatura(int $vendaId, ?int $criadoPor, ?string $
         $db = getDB();
         $stmt = $db->prepare("
             SELECT v.preco_venda, v.valor_pago_contratacao, v.prazo_quitacao_meses,
+                   v.parcelamento_qtd_parcelas, v.parcelamento_valor_parcela,
+                   v.parcelamento_primeira_parcela_data, v.parcelamento_periodicidade,
                    v.comprador_nome, v.comprador_cpf, v.comprador_telefone, v.comprador_email,
                    o.veiculo_marca, o.veiculo_modelo
             FROM vendas v
@@ -787,14 +789,26 @@ function finGerarReceitaVendaAssinatura(int $vendaId, ?int $criadoPor, ?string $
         if (!$v || !$v['preco_venda']) return;
 
         $valorEntrada = (float)($v['valor_pago_contratacao'] ?? 0);
-        $restante = (float)$v['preco_venda'] - $valorEntrada;
-        $numParcelas = (int)($v['prazo_quitacao_meses'] ?? 0);
-        if ($restante <= 0 || $numParcelas < 1) return;
-
-        $valorParcela = round($restante / $numParcelas, 2);
-        $primeiraParcela = $dataVenda
-            ? date('Y-m-d', strtotime('first day of next month', strtotime($dataVenda)))
-            : date('Y-m-d', strtotime('first day of next month'));
+        // 30/12/2026, "parcelamento não está gerando conforme contrato no
+        // Asaas": usa SEMPRE os termos do contrato (qtd, valor da parcela,
+        // 1ª data e periodicidade gravados no Quadro-Resumo) quando existem.
+        // A conta antiga (preço − entrada ÷ prazo, dia 1º do mês seguinte)
+        // só vale pra venda sem parcelamento definido.
+        $periodicidade = ($v['parcelamento_periodicidade'] ?? '') ?: 'mensal';
+        if ((int)$v['parcelamento_qtd_parcelas'] > 0 && (float)$v['parcelamento_valor_parcela'] > 0
+            && !empty($v['parcelamento_primeira_parcela_data'])) {
+            $numParcelas = (int)$v['parcelamento_qtd_parcelas'];
+            $valorParcela = round((float)$v['parcelamento_valor_parcela'], 2);
+            $primeiraParcela = (string)$v['parcelamento_primeira_parcela_data'];
+        } else {
+            $restante = (float)$v['preco_venda'] - $valorEntrada;
+            $numParcelas = (int)($v['prazo_quitacao_meses'] ?? 0);
+            if ($restante <= 0 || $numParcelas < 1) return;
+            $valorParcela = round($restante / $numParcelas, 2);
+            $primeiraParcela = $dataVenda
+                ? date('Y-m-d', strtotime('first day of next month', strtotime($dataVenda)))
+                : date('Y-m-d', strtotime('first day of next month'));
+        }
         $categoriaParcelaId = $db->query("SELECT id FROM fin_categorias WHERE nome = 'Venda de veículo — parcela'")->fetchColumn();
         $categoriaEntradaId = $db->query("SELECT id FROM fin_categorias WHERE nome = 'Venda de veículo — entrada'")->fetchColumn();
         $veiculo = trim(($v['veiculo_marca'] ?? '') . ' ' . ($v['veiculo_modelo'] ?? '')) ?: 'veículo';
@@ -804,7 +818,8 @@ function finGerarReceitaVendaAssinatura(int $vendaId, ?int $criadoPor, ?string $
         // pagamento vivo agora, mesmo raciocínio de nunca recriar automação
         // "isso está acontecendo agora" pra dado histórico).
         $criadoViaAsaas = false;
-        if (!$dataVenda && asaasConfigured()) {
+        // Asaas só cobra mensal — semanal ou 1ª parcela já vencida fica local.
+        if (!$dataVenda && asaasConfigured() && $periodicidade !== 'semanal' && $primeiraParcela >= date('Y-m-d')) {
             $asaasCustomerId = asaasCriarClienteSeNecessario(
                 (string)($v['comprador_nome'] ?? ''), (string)($v['comprador_cpf'] ?? ''),
                 (string)($v['comprador_telefone'] ?? ''), (string)($v['comprador_email'] ?? '')
@@ -842,7 +857,7 @@ function finGerarReceitaVendaAssinatura(int $vendaId, ?int $criadoPor, ?string $
             $r = finGerarPlanoParcelamentoVenda(
                 $vendaId, $valorEntrada, $numParcelas, $valorParcela, $primeiraParcela,
                 $categoriaParcelaId ?: null, (string)($v['comprador_nome'] ?? ''), (int)$criadoPor,
-                $categoriaEntradaId ?: null, $dataVenda
+                $categoriaEntradaId ?: null, $dataVenda, $periodicidade
             );
             // 08/10/2026, REVERTIDO no mesmo dia — ver CLAUDE.md ("Entrada
             // da venda nasce SEMPRE 'pendente'..."). Chegou a ficar
