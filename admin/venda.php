@@ -434,7 +434,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $rqData = (string)($_POST['refazer_data'] ?? '');
                     if ($rqQtd < 1 || $rqValor <= 0) $erroRefazer = 'Informe o número de parcelas e o valor de cada uma.';
                     elseif (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $rqData) || $rqData < date('Y-m-d')) $erroRefazer = 'O vencimento da 1ª parcela precisa ser hoje ou depois — o Asaas não aceita data no passado.';
-                    else salvarParcelamentoTermosVenda((int)$id, $rqValor, $rqQtd, $rqData, 'mensal');
+                    else salvarParcelamentoTermosVenda((int)$id, $rqValor, $rqQtd, $rqData, ($v['parcelamento_periodicidade'] ?? '') ?: 'mensal');
                 }
                 $rConv = $erroRefazer !== '' ? ['ok' => false, 'erro' => $erroRefazer, 'existentes' => false]
                     : asaasConverterParcelamentoLocalVenda((int)$id, ($_POST['forcar_asaas'] ?? '') === '1');
@@ -2162,12 +2162,10 @@ function adicionarParteEntrada() {
         // existir isso + contrato já assinado é o gatilho do botão "Gerar
         // cobrança real no Asaas" mais abaixo.
         $temParcelaLocalParaConverter = (bool)array_filter($lancamentosAtivosVenda, fn($l) => (int)$l['parcela_numero'] > 0 && $l['origem'] !== 'asaas');
-        // 22/10/2026, "cliente quer pagar valor semanal" — Asaas
-        // (installmentCount) só sabe cobrar com cadência mensal, então um
-        // plano 'semanal' nunca pode virar cobrança real por lá (ver
-        // includes/financeiro.php::finGerarPlanoParcelamentoVenda()).
+        // 01/01/2027 — plano semanal também vai pro Asaas (1 cobrança por
+        // parcela, asaasGerarCobrancasSemanaisVenda()).
         $planoPeriodicidade = $v['parcelamento_periodicidade'] ?: 'mensal';
-        $podeGerarAsaasPosAssinatura = $v['etapa'] === 'vendido' && asaasConfigured() && $temParcelaLocalParaConverter && $planoPeriodicidade !== 'semanal';
+        $podeGerarAsaasPosAssinatura = $v['etapa'] === 'vendido' && asaasConfigured() && $temParcelaLocalParaConverter;
         // 30/11/2026, venda #127 — sobrou só a entrada (parcelas todas
         // canceladas): deixa refazer as parcelas direto no Asaas.
         $semParcelaAtiva = !array_filter($lancamentosAtivosVenda, fn($l) => (int)$l['parcela_numero'] > 0);
@@ -2287,16 +2285,10 @@ function adicionarParteEntrada() {
                 </div>
                 <button type="submit">👁️ Ver prévia das cobranças no Asaas</button>
             </form>
-        <?php elseif ($v['etapa'] === 'vendido' && asaasConfigured() && $temParcelaLocalParaConverter && $planoPeriodicidade === 'semanal'): ?>
-            <p style="margin-top:14px">
-                <small>⚠️ Esse plano é semanal — o Asaas só sabe cobrar com cadência mensal
-                   (`installmentCount`), então essa conversão fica indisponível. O plano continua
-                   só como registro local no financeiro.</small>
-            </p>
         <?php elseif ($podeGerarAsaasPosAssinatura): ?>
             <p style="margin-top:14px">
                 <small>Contrato já assinado — agora dá pra transformar as parcelas acima em cobrança real,
-                   que o comprador paga por boleto mensal (com QR Pix). A entrada continua como está, nunca passa por
+                   que o comprador paga por boleto <?= $planoPeriodicidade === 'semanal' ? 'semanal (1 boleto por parcela)' : 'mensal' ?> (com QR Pix). A entrada continua como está, nunca passa por
                    aqui.</small>
             </p>
             <form method="post">
@@ -2358,7 +2350,7 @@ function adicionarParteEntrada() {
                 <input type="radio" name="periodicidade" value="semanal"> Semanal
             </label>
             <p><small>Isso gera só o registro local, pra conferir os números antes de assinar o contrato.
-               <?= asaasConfigured() ? 'A cobrança real pelo Asaas (boleto mensal) fica disponível depois que o contrato for assinado — só pra plano mensal, o Asaas não cobra em cadência semanal.' : 'Asaas não configurado — fica só registrado no financeiro do CRM.' ?></small></p>
+               <?= asaasConfigured() ? 'A cobrança real pelo Asaas (boleto mensal, ou 1 boleto por semana no plano semanal) fica disponível depois que o contrato for assinado.' : 'Asaas não configurado — fica só registrado no financeiro do CRM.' ?></small></p>
             <button type="submit">Gerar plano de parcelamento</button>
         </form>
     <?php endif; ?>

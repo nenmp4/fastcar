@@ -858,6 +858,59 @@ function asaasGerarCobrancaParceladaVenda(int $vendaId, string $asaasCustomerId,
 }
 
 /**
+ * 01/01/2027, "lá no Asaas aceita pagamento semanal, temos gerar nesse caso
+ * também" — o parcelamento do Asaas (installmentCount) só espaça por mês, então
+ * plano semanal vira 1 cobrança avulsa por parcela (boleto com QR Pix), cada
+ * uma com o vencimento do contrato (1ª + 7 dias × (n−1)). Cada cobrança é
+ * gravada aqui logo depois de criada: se parar no meio, o que já saiu fica
+ * ligado à venda. externalReference "venda{ID}-p{N}" identifica cada parcela —
+ * tempo esgotado procura por ela antes de desistir (nunca cria 2x).
+ * Devolve ['ok','criadas','erro'].
+ */
+function asaasGerarCobrancasSemanaisVenda(int $vendaId, string $asaasCustomerId, float $valorParcela, int $numParcelas, string $primeiraParcelaData, string $descricao, int $inicio = 1): array {
+    if (!asaasConfigured()) return ['ok' => false, 'criadas' => 0, 'erro' => 'Chave da API Asaas não configurada.'];
+    if ($numParcelas < 1 || $valorParcela <= 0) return ['ok' => false, 'criadas' => 0, 'erro' => 'Número de parcelas ou valor inválido.'];
+    $db = getDB();
+    // $inicio > 1 = continuar de onde parou (as anteriores já estão no Asaas).
+    $st = $db->prepare("SELECT COUNT(*) FROM fin_lancamentos WHERE venda_id = ? AND status != 'cancelado' AND parcela_numero >= ?");
+    $st->execute([$vendaId, max(1, $inicio)]);
+    if ((int)$st->fetchColumn() > 0) {
+        return ['ok' => false, 'criadas' => 0, 'erro' => 'Esta venda já tem parcela(s) ativa(s) — cancele o plano atual antes de gerar outro.'];
+    }
+    @ignore_user_abort(true);
+    @set_time_limit(600);
+    $base = strtotime($primeiraParcelaData);
+    $ins = $db->prepare("INSERT INTO fin_lancamentos
+        (tipo, descricao, valor, data_vencimento, status, venda_id, parcela_numero, parcela_total, origem, asaas_payment_id, asaas_customer_id)
+        VALUES ('receita', ?, ?, ?, 'pendente', ?, ?, ?, 'asaas', ?, ?)");
+    $criadas = 0;
+    for ($i = max(1, $inicio); $i <= $numParcelas; $i++) {
+        $venc = date('Y-m-d', strtotime('+' . (7 * ($i - 1)) . ' days', $base));
+        $ref = "venda{$vendaId}-p{$i}";
+        $desc = "{$descricao} — parcela {$i}/{$numParcelas} (semanal)";
+        $r = asaasRequest('POST', '/payments', [
+            'customer' => $asaasCustomerId, 'billingType' => 'BOLETO', 'value' => round($valorParcela, 2),
+            'dueDate' => $venc, 'description' => $desc, 'externalReference' => $ref,
+        ], 60);
+        if (!$r['ok'] || empty($r['dados']['id'])) {
+            $busca = asaasRequest('GET', '/payments?externalReference=' . rawurlencode($ref) . '&limit=5');
+            $achada = null;
+            foreach ($busca['ok'] ? ($busca['dados']['data'] ?? []) : [] as $p) {
+                if (empty($p['deleted']) && ($p['externalReference'] ?? '') === $ref) { $achada = $p; break; }
+            }
+            if (!$achada) {
+                return ['ok' => false, 'criadas' => $criadas, 'erro' => "Parou na parcela {$i} de {$numParcelas}: " . ($r['erro'] ?: 'resposta sem id')];
+            }
+            $r = ['ok' => true, 'dados' => $achada];
+        }
+        $ins->execute([$desc, (float)($r['dados']['value'] ?? $valorParcela), (string)($r['dados']['dueDate'] ?? $venc), $vendaId, $i, $numParcelas,
+            (string)$r['dados']['id'], $asaasCustomerId]);
+        $criadas++;
+    }
+    return ['ok' => true, 'criadas' => $criadas, 'erro' => ''];
+}
+
+/**
  * 04/11/2026, "Ingrid gera as parcelas lá no Asaas... como vamos
  * sincronizar" → confirmado "vincular automático": liga sozinho o cliente
  * do Asaas (ainda sem vínculo) à venda FECHADA cujo comprador tem o mesmo

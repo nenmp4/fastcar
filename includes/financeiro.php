@@ -1164,7 +1164,7 @@ function finGerarDespesasFixasDoMes(): array {
 function listarVendasSemCobrancaAsaas(?int $responsavelId = null, ?int $vendaId = null): array {
     // Só quando TODOS assinaram: contrato de venda com status 'assinado' (a
     // ZapSign só fecha o status quando o último signatário assina).
-    $where = ["v.etapa = 'vendido'", "COALESCE(v.tipo_contrato, 'venda') != 'locacao'", "COALESCE(v.parcelamento_periodicidade, 'mensal') != 'semanal'",
+    $where = ["v.etapa = 'vendido'", "COALESCE(v.tipo_contrato, 'venda') != 'locacao'",
         "EXISTS (SELECT 1 FROM contratos cs WHERE cs.venda_id = v.id AND cs.tipo = 'venda' AND cs.status = 'assinado')"];
     $params = [];
     if ($responsavelId !== null) { $where[] = 'v.responsavel_id = ?'; $params[] = $responsavelId; }
@@ -1194,6 +1194,22 @@ function listarVendasSemCobrancaAsaas(?int $responsavelId = null, ?int $vendaId 
 }
 
 /**
+ * 01/01/2027 — plano semanal que parou no meio (asaasGerarCobrancasSemanaisVenda):
+ * número da próxima parcela a criar no Asaas, quando já existe parte lá E as
+ * seguintes ainda estão pendentes só no sistema. 0 = não é continuação.
+ */
+function asaasSemanalContinuarDe(int $vendaId): int {
+    $db = getDB();
+    $st = $db->prepare("SELECT MAX(parcela_numero) FROM fin_lancamentos WHERE venda_id = ? AND origem = 'asaas' AND status != 'cancelado' AND parcela_numero > 0");
+    $st->execute([$vendaId]);
+    $max = (int)$st->fetchColumn();
+    if ($max < 1) return 0;
+    $st = $db->prepare("SELECT COUNT(*) FROM fin_lancamentos WHERE venda_id = ? AND origem != 'asaas' AND status IN ('pendente','atrasado') AND parcela_numero > ?");
+    $st->execute([$vendaId, $max]);
+    return (int)$st->fetchColumn() > 0 ? $max + 1 : 0;
+}
+
+/**
  * 29/11/2026 — núcleo do "💳 Gerar cobrança real no Asaas" (antes só dentro
  * de admin/venda.php), compartilhado com a geração AUTOMÁTICA quando todos
  * assinam. Cancela só as parcelas locais pendentes (nunca a entrada) e
@@ -1214,9 +1230,7 @@ function asaasConverterParcelamentoLocalVenda(int $vendaId, bool $forcar = false
     if (!$v['parcelamento_qtd_parcelas'] || !$v['parcelamento_valor_parcela'] || !$v['parcelamento_primeira_parcela_data']) {
         return $falha('Nenhum plano de parcelamento local pra converter — gere um acima primeiro.');
     }
-    if (($v['parcelamento_periodicidade'] ?: 'mensal') === 'semanal') {
-        return $falha('Esse plano é semanal — o Asaas só cobra com cadência mensal, essa conversão não está disponível.');
-    }
+    $semanal = ($v['parcelamento_periodicidade'] ?: 'mensal') === 'semanal';
     $customerId = asaasCriarClienteSeNecessario((string)$v['comprador_nome'], (string)$v['comprador_cpf'], (string)$v['comprador_telefone'], (string)$v['comprador_email']);
     if (!$customerId) return $falha('Não foi possível criar/localizar o cliente no Asaas — confira os dados do comprador (nome/CPF) e a chave da API.');
 
@@ -1236,19 +1250,47 @@ function asaasConverterParcelamentoLocalVenda(int $vendaId, bool $forcar = false
         return $falha('Essa cobrança já está sendo gerada (clique duplo ou outra pessoa) — aguarde 1 minuto e recarregue a página.');
     }
     try {
+        $inicioSemanal = $semanal ? asaasSemanalContinuarDe($vendaId) : 0;
         $ja = $db->prepare("SELECT COUNT(*) FROM fin_lancamentos WHERE venda_id = ? AND origem = 'asaas' AND status != 'cancelado' AND parcela_numero > 0");
         $ja->execute([$vendaId]);
-        if ((int)$ja->fetchColumn() > 0) return $falha('Essa venda já tem a cobrança gerada no Asaas — nada foi criado de novo.');
-        $existentes = $forcar ? [] : asaasCobrancasExistentesDoCliente($customerId, $vendaId);
+        if ((int)$ja->fetchColumn() > 0 && $inicioSemanal <= 1) return $falha('Essa venda já tem a cobrança gerada no Asaas — nada foi criado de novo.');
+        $existentes = ($forcar || $inicioSemanal > 1) ? [] : asaasCobrancasExistentesDoCliente($customerId, $vendaId);
         if ($existentes) {
             $soma = array_sum(array_column($existentes, 'valor'));
             return $falha('Esse cliente já tem ' . count($existentes) . ' cobrança(s) no Asaas (R$ ' . number_format($soma, 2, ',', '.')
                 . ') que não estão ligadas a outra venda — provavelmente já foi gerado direto no Asaas. Nada foi criado. '
                 . 'Confira em Financeiro → Asaas; se for mesmo outra cobrança, marque "gerar mesmo assim" e tente de novo.', true);
         }
-        $canc = finCancelarParcelasPendentesVenda($vendaId);
-        $r = asaasGerarCobrancaParceladaVenda($vendaId, $customerId, (float)$v['parcelamento_valor_parcela'], (int)$v['parcelamento_qtd_parcelas'],
-            (string)$v['parcelamento_primeira_parcela_data'], "Venda #{$vendaId} — " . trim((string)$v['veiculo_marca'] . ' ' . $v['veiculo_modelo']));
+        if ($inicioSemanal > 1) {
+            // Continuar semanal que parou no meio: cancela só as locais que faltam.
+            $cs = $db->prepare("SELECT id FROM fin_lancamentos WHERE venda_id = ? AND status = 'pendente' AND parcela_numero >= ? AND origem != 'asaas'");
+            $cs->execute([$vendaId, $inicioSemanal]);
+            $idsC = array_map('intval', array_column($cs->fetchAll(PDO::FETCH_ASSOC), 'id'));
+            if ($idsC) $db->prepare("UPDATE fin_lancamentos SET status = 'cancelado', updated_at = datetime('now','localtime') WHERE id IN (" . implode(',', array_fill(0, count($idsC), '?')) . ")")->execute($idsC);
+            $canc = ['canceladas' => count($idsC), 'ids' => $idsC];
+        } else {
+            $canc = finCancelarParcelasPendentesVenda($vendaId);
+        }
+        $descVenda = "Venda #{$vendaId} — " . trim((string)$v['veiculo_marca'] . ' ' . $v['veiculo_modelo']);
+        if ($semanal) {
+            // 01/01/2027 — semanal: 1 cobrança por parcela (asaasGerarCobrancasSemanaisVenda).
+            $r = asaasGerarCobrancasSemanaisVenda($vendaId, $customerId, (float)$v['parcelamento_valor_parcela'], (int)$v['parcelamento_qtd_parcelas'],
+                (string)$v['parcelamento_primeira_parcela_data'], $descVenda, max(1, $inicioSemanal));
+            if (!$r['ok'] && (int)$r['criadas'] > 0) {
+                // Parou no meio: as que já saíram ficam no Asaas; volta pra
+                // 'pendente' só as parcelas locais que ainda não foram criadas lá.
+                $ids = array_map('intval', $canc['ids'] ?? []);
+                if ($ids) {
+                    $q = $db->prepare("SELECT id FROM fin_lancamentos WHERE parcela_numero > ? AND id IN (" . implode(',', array_fill(0, count($ids), '?')) . ")");
+                    $q->execute(array_merge([max(1, $inicioSemanal) - 1 + (int)$r['criadas']], $ids));
+                    finReativarParcelasCanceladas(array_column($q->fetchAll(PDO::FETCH_ASSOC), 'id'));
+                }
+                return $falha("Criadas {$r['criadas']} cobrança(s) no Asaas agora. {$r['erro']} — as parcelas que faltaram continuam só no sistema; clique de novo em \"Ver prévia\" pra continuar de onde parou.");
+            }
+        } else {
+            $r = asaasGerarCobrancaParceladaVenda($vendaId, $customerId, (float)$v['parcelamento_valor_parcela'], (int)$v['parcelamento_qtd_parcelas'],
+                (string)$v['parcelamento_primeira_parcela_data'], $descVenda);
+        }
         if (!$r['ok']) {
             // 30/11/2026 (venda #127): o Asaas recusou depois das parcelas locais
             // já canceladas — a venda ficava sem parcela nenhuma. Devolve as
@@ -1290,14 +1332,12 @@ function asaasPreviaCobrancaVenda(int $vendaId, ?array $override = null): array 
         $envio['qtd'] = (int)($override['qtd'] ?? 0);
         $envio['valor'] = round((float)($override['valor'] ?? 0), 2);
         $envio['data'] = (string)($override['data'] ?? '');
-        $envio['periodicidade'] = 'mensal';
     }
     if ($v['etapa'] !== 'vendido') $b[] = 'O contrato ainda não foi assinado por todos — só dá pra gerar no Asaas depois.';
     if (!asaasConfigured()) $b[] = 'Chave da API Asaas não configurada em Configurações.';
-    if ($envio['periodicidade'] === 'semanal') $b[] = 'Plano semanal — o Asaas só cobra por mês.';
     if ($envio['qtd'] < 1 || $envio['valor'] <= 0) $b[] = 'Falta o número de parcelas ou o valor de cada uma.';
     if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $envio['data'])) $b[] = 'Falta a data da 1ª parcela.';
-    elseif ($envio['data'] < date('Y-m-d')) $b[] = 'A 1ª parcela (' . date('d/m/Y', strtotime($envio['data'])) . ') já passou — o Asaas não aceita data no passado. Escolha uma data nova.';
+    elseif ($envio['data'] < date('Y-m-d') && ($envio['periodicidade'] !== 'semanal' || asaasSemanalContinuarDe($vendaId) <= 1)) $b[] = 'A 1ª parcela (' . date('d/m/Y', strtotime($envio['data'])) . ') já passou — o Asaas não aceita data no passado. Escolha uma data nova.';
 
     $nome = trim((string)$v['comprador_nome']);
     $doc = preg_replace('/\D/', '', (string)$v['comprador_cpf']);
@@ -1306,9 +1346,11 @@ function asaasPreviaCobrancaVenda(int $vendaId, ?array $override = null): array 
     if ($doc === '') $b[] = 'Falta o CPF do comprador — o Asaas não cobra sem CPF/CNPJ.';
     elseif (!$docOk) $b[] = 'O CPF do comprador parece errado (dígito verificador não bate). Corrija no card do comprador.';
 
+    $continuar = (!$override && $envio['periodicidade'] === 'semanal') ? asaasSemanalContinuarDe($vendaId) : 0;
     $ja = $db->prepare("SELECT COUNT(*) FROM fin_lancamentos WHERE venda_id = ? AND origem = 'asaas' AND status != 'cancelado' AND parcela_numero > 0");
     $ja->execute([$vendaId]);
-    if ((int)$ja->fetchColumn() > 0) $b[] = 'Essa venda já tem parcelas no Asaas — não dá pra gerar de novo.';
+    if ((int)$ja->fetchColumn() > 0 && $continuar <= 1) $b[] = 'Essa venda já tem parcelas no Asaas — não dá pra gerar de novo.';
+    if ($continuar > 1) $a[] = 'As parcelas 1 a ' . ($continuar - 1) . ' já estão no Asaas — vão ser criadas só as que faltam (da ' . $continuar . 'ª em diante).';
 
     if ($envio['qtd'] !== $contrato['qtd'] || abs($envio['valor'] - $contrato['valor']) > 0.009) {
         $a[] = 'Os números que vão pro Asaas são diferentes do contrato assinado (' . $contrato['qtd'] . 'x de R$ '
@@ -1323,7 +1365,8 @@ function asaasPreviaCobrancaVenda(int $vendaId, ?array $override = null): array 
     $loc->execute([$vendaId]);
     $local = $loc->fetch(PDO::FETCH_ASSOC) ?: ['qtd' => 0];
     $local['qtd'] = (int)$local['qtd'];
-    if ($local['qtd'] > 0 && ($local['qtd'] !== $envio['qtd'] || abs((float)$local['vmax'] - $envio['valor']) > 0.009 || abs((float)$local['vmin'] - $envio['valor']) > 0.009)) {
+    $qtdEsperadaLocal = $continuar > 1 ? $envio['qtd'] - $continuar + 1 : $envio['qtd'];
+    if ($local['qtd'] > 0 && ($local['qtd'] !== $qtdEsperadaLocal || abs((float)$local['vmax'] - $envio['valor']) > 0.009 || abs((float)$local['vmin'] - $envio['valor']) > 0.009)) {
         $a[] = 'As parcelas que estão hoje no sistema (' . $local['qtd'] . 'x de R$ ' . number_format((float)$local['vmax'], 2, ',', '.')
             . ') não batem com o que vai pro Asaas — elas serão canceladas e trocadas pelas do Asaas.';
     }
@@ -1340,9 +1383,10 @@ function asaasPreviaCobrancaVenda(int $vendaId, ?array $override = null): array 
     $veic = trim((string)$v['veiculo_marca'] . ' ' . $v['veiculo_modelo']) ?: 'veículo';
     $descricao = "Venda #{$vendaId} — {$veic}";
     $parcelas = [];
-    if ($envio['qtd'] > 0 && $envio['qtd'] <= 240 && preg_match('/^\d{4}-\d{2}-\d{2}$/', $envio['data'])) {
-        for ($i = 1; $i <= $envio['qtd']; $i++) {
-            $parcelas[] = ['n' => $i, 'vencimento' => date('Y-m-d', strtotime('+' . ($i - 1) . ' months', strtotime($envio['data']))), 'valor' => $envio['valor']];
+    if ($envio['qtd'] > 0 && $envio['qtd'] <= 520 && preg_match('/^\d{4}-\d{2}-\d{2}$/', $envio['data'])) {
+        for ($i = max(1, $continuar); $i <= $envio['qtd']; $i++) {
+            $passo = $envio['periodicidade'] === 'semanal' ? '+' . (7 * ($i - 1)) . ' days' : '+' . ($i - 1) . ' months';
+            $parcelas[] = ['n' => $i, 'vencimento' => date('Y-m-d', strtotime($passo, strtotime($envio['data']))), 'valor' => $envio['valor']];
         }
     }
     return ['ok' => true, 'erro' => '', 'bloqueios' => $b, 'avisos' => $a,
@@ -1350,7 +1394,7 @@ function asaasPreviaCobrancaVenda(int $vendaId, ?array $override = null): array 
             'telefone' => (string)$v['comprador_telefone'], 'email' => (string)$v['comprador_email']],
         'cliente_existe' => $clienteExiste, 'soltas' => $soltas, 'contrato' => $contrato, 'envio' => $envio,
         'local' => $local, 'override' => (bool)$override, 'descricao' => $descricao, 'parcelas' => $parcelas,
-        'total' => round($envio['qtd'] * $envio['valor'], 2), 'placa' => (string)($v['veiculo_placa'] ?? '')];
+        'total' => round(count($parcelas) * $envio['valor'], 2), 'placa' => (string)($v['veiculo_placa'] ?? '')];
 }
 
 /**

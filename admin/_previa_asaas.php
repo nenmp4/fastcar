@@ -57,7 +57,7 @@ $paDocFmt = strlen($paDoc) === 11 ? preg_replace('/(\d{3})(\d{3})(\d{3})(\d{2})/
           <tr><td>Parcelas</td><td><?= (int)$pa['contrato']['qtd'] ?>x</td><td><?= (int)$pa['envio']['qtd'] ?>x</td><td><?= $paBate($pa['contrato']['qtd'], $pa['envio']['qtd']) ?></td></tr>
           <tr><td>Valor da parcela</td><td><?= $paMoeda($pa['contrato']['valor']) ?></td><td><?= $paMoeda($pa['envio']['valor']) ?></td><td><?= $paBate(round($pa['contrato']['valor'], 2), round($pa['envio']['valor'], 2)) ?></td></tr>
           <tr><td>1ª parcela</td><td><?= $paData($pa['contrato']['data']) ?></td><td><?= $paData($pa['envio']['data']) ?></td><td><?= $paBate($pa['contrato']['data'], $pa['envio']['data']) ?></td></tr>
-          <tr><td>Periodicidade</td><td><?= e(ucfirst($pa['contrato']['periodicidade'])) ?></td><td>Mensal</td><td><?= $paBate($pa['contrato']['periodicidade'], 'mensal') ?></td></tr>
+          <tr><td>Periodicidade</td><td><?= e(ucfirst($pa['contrato']['periodicidade'])) ?></td><td><?= e(ucfirst($pa['envio']['periodicidade'])) ?><?= $pa['envio']['periodicidade'] === 'semanal' ? ' (1 boleto por semana)' : '' ?></td><td><?= $paBate($pa['contrato']['periodicidade'], $pa['envio']['periodicidade']) ?></td></tr>
           <tr><td>Forma</td><td>—</td><td>Boleto (com Pix no boleto)</td><td></td></tr>
           <tr><td><b>Total</b></td><td><b><?= $paMoeda($pa['contrato']['qtd'] * $pa['contrato']['valor']) ?></b></td><td><b><?= $paMoeda($pa['total']) ?></b></td><td></td></tr>
         </tbody>
@@ -74,7 +74,7 @@ $paDocFmt = strlen($paDoc) === 11 ? preg_replace('/(\d{3})(\d{3})(\d{3})(\d{2})/
         <thead><tr><th>Nº</th><th>Vencimento</th><th>Valor</th><th>Descrição no boleto</th></tr></thead>
         <tbody>
         <?php foreach ($pa['parcelas'] as $p): ?>
-          <tr><td><?= $p['n'] ?>/<?= count($pa['parcelas']) ?></td><td><?= $paData($p['vencimento']) ?></td><td><?= $paMoeda($p['valor']) ?></td><td><?= e($pa['descricao']) ?></td></tr>
+          <tr><td><?= $p['n'] ?>/<?= (int)$pa['envio']['qtd'] ?></td><td><?= $paData($p['vencimento']) ?></td><td><?= $paMoeda($p['valor']) ?></td><td><?= e($pa['descricao'] . ($pa['envio']['periodicidade'] === 'semanal' ? " — parcela {$p['n']}/" . (int)$pa['envio']['qtd'] . ' (semanal)' : '')) ?></td></tr>
         <?php endforeach; ?>
         </tbody>
       </table>
