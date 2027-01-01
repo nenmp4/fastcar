@@ -27,7 +27,7 @@ function gerarPdfVendasFechadas(PDO $db, string $joinWhere, array $params, strin
     $linhas = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
     // Situação das parcelas (1 query só).
-    $parc = [];
+    $parc = []; $lanc = [];
     if ($linhas) {
         $ids = array_map(fn($x) => (int)$x['id'], $linhas);
         $ph = implode(',', array_fill(0, count($ids), '?'));
@@ -40,6 +40,13 @@ function gerarPdfVendasFechadas(PDO $db, string $joinWhere, array $params, strin
             GROUP BY venda_id");
         $sp->execute($ids);
         foreach ($sp->fetchAll(PDO::FETCH_ASSOC) as $r) $parc[(int)$r['venda_id']] = $r;
+        // 01/01/2027, "mostra data de pagamento das parcelas, os vencimentos" —
+        // cada lançamento (entrada + parcelas) com vencimento e data de pagamento.
+        $sl = $db->prepare("SELECT venda_id, parcela_numero, parcela_total, valor, status, data_vencimento, data_pagamento
+            FROM fin_lancamentos WHERE venda_id IN ({$ph}) AND status != 'cancelado' AND parcela_numero IS NOT NULL
+            ORDER BY venda_id, parcela_numero, data_vencimento");
+        $sl->execute($ids);
+        foreach ($sl->fetchAll(PDO::FETCH_ASSOC) as $r) $lanc[(int)$r['venda_id']][] = $r;
     }
 
     $pdf = new FastcarPDF('L', 'mm', 'A4');
@@ -138,6 +145,32 @@ function gerarPdfVendasFechadas(PDO $db, string $joinWhere, array $params, strin
             $x += $w[$i];
         }
         $pdf->SetXY(12, $y + $h);
+
+        // Vencimentos e pagamentos (linha larga embaixo da venda)
+        if (!empty($lanc[(int)$l['id']])) {
+            $itens = [];
+            foreach ($lanc[(int)$l['id']] as $q) {
+                $rot = (int)$q['parcela_numero'] === 0 ? 'Entrada' : (int)$q['parcela_numero'] . 'ª';
+                $venc = $q['data_vencimento'] ? date('d/m/y', strtotime($q['data_vencimento'])) : '—';
+                $sit = $q['status'] === 'pago'
+                    ? 'pago ' . ($q['data_pagamento'] ? date('d/m/y', strtotime($q['data_pagamento'])) : '(sem data)')
+                    : ($q['status'] === 'atrasado' ? 'ATRASADA' : 'em aberto');
+                $itens[] = $rot . ' venc. ' . $venc . ' ' . _vfMoeda((float)$q['valor']) . ' — ' . $sit;
+            }
+            $texto = 'Vencimentos / pagamentos: ' . implode('  |  ', $itens);
+            $pdf->SetFont('Helvetica', '', 6.8);
+            $larg = array_sum($w);
+            $nLin = max(1, (int)ceil($pdf->GetStringWidth(_pdfTexto($texto)) / ($larg - 4)) + 1);
+            $hh = 3.6 * $nLin + 1;
+            if ($pdf->GetY() + $hh > 192) { $pdf->AddPage(); $desenharCab(); $pdf->SetFont('Helvetica', '', 6.8); }
+            $y2 = $pdf->GetY();
+            $pdf->SetFillColor(248, 250, 252);
+            $pdf->Rect(12, $y2, $larg, $hh, 'DF');
+            $pdf->SetXY(14, $y2 + 0.5);
+            $pdf->MultiCell($larg - 4, 3.6, _pdfTexto($texto), 0, 'L');
+            $pdf->SetXY(12, $y2 + $hh);
+            $pdf->SetFont('Helvetica', '', 7.5);
+        }
     }
     if (!$linhas) {
         $pdf->SetFont('Helvetica', 'I', 9);
