@@ -467,19 +467,7 @@ function notificarVendaSemCobrancaAsaas(int $vendaId): void {
     try {
         $db = getDB();
         require_once __DIR__ . '/financeiro.php';
-        // 29/11/2026, "tiver tudo assinado na venda gerar automaticamente" —
-        // tenta gerar no Asaas sozinho primeiro; deu certo → avisa que foi gerado.
-        $auto = asaasGerarCobrancaAutomaticaVenda($vendaId);
-        if ($auto && $auto['ok']) {
-            $titulo = '💳 Cobrança gerada no Asaas — venda #' . $vendaId;
-            $msg = "Contrato assinado por todos: {$auto['criadas']} parcela(s) geradas no Asaas automaticamente. O cliente já recebe os boletos.";
-            foreach ($db->query("SELECT id, perfil FROM usuarios WHERE perfil IN ('super_admin', 'financeiro') AND COALESCE(bloqueado, 0) = 0") as $u) {
-                $url = $u['perfil'] === 'super_admin' ? '/admin/venda.php?id=' . $vendaId . '#parcelamento' : '/admin/financeiro.php';
-                criarNotificacao((int)$u['id'], 'venda_asaas_gerada', $titulo, $msg, $url);
-            }
-            enviarAvisoInternoWhatsapp(null, "💳 *{$titulo}*\n{$msg}");
-            return;
-        }
+        // 01/01/2027: geração automática no Asaas desligada — sempre pela prévia manual.
         $v = listarVendasSemCobrancaAsaas(null, $vendaId)[0] ?? null;
         if (!$v) return;
         if (avisoRepetidoRecente('aviso_venda_sem_asaas_' . $vendaId, 30 * 86400)) return;
@@ -491,7 +479,7 @@ function notificarVendaSemCobrancaAsaas(int $vendaId): void {
         $msg = "Contrato assinado por {$comprador} ({$veiculo}). As " . (int)$v['qtd'] . ' parcela(s) de R$ '
             . number_format((float)$v['total'], 2, ',', '.') . ' estão só no sistema — o cliente não recebe boleto até gerar no Asaas.'
             . (!empty($v['ja_tem_asaas']) ? ' ⚠️ Esse CPF já tem cobrança no Asaas — confira antes, pode já ter sido gerado direto lá (não gerar 2x).' : '')
-            . ($auto && !$auto['ok'] ? ' Tentei gerar sozinho e não deu: ' . $auto['erro'] : '');
+            . ' Abra a venda, clique em "Ver prévia das cobranças no Asaas", confira e confirme.';
 
         $us = $db->query("SELECT id, perfil FROM usuarios WHERE perfil IN ('super_admin', 'financeiro') AND COALESCE(bloqueado, 0) = 0")->fetchAll(PDO::FETCH_ASSOC);
         foreach ($us as $u) {
@@ -499,7 +487,7 @@ function notificarVendaSemCobrancaAsaas(int $vendaId): void {
             criarNotificacao((int)$u['id'], 'venda_sem_asaas', $titulo, $msg, $url);
         }
         $link = (function_exists('appBaseUrl') ? appBaseUrl() : 'https://sistema.fastcar.solutions') . '/admin/venda.php?id=' . $vendaId . '#parcelamento';
-        enviarAvisoInternoWhatsapp(null, "💳 *Gerar cobrança no Asaas — venda #{$vendaId}*\n{$msg}\nAbrir a venda e clicar em \"Gerar cobrança real no Asaas\": {$link}");
+        enviarAvisoInternoWhatsapp(null, "💳 *Gerar cobrança no Asaas — venda #{$vendaId}*\n{$msg}\nAbrir a venda, clicar em \"Ver prévia das cobranças no Asaas\", conferir e confirmar: {$link}");
     } catch (Throwable $e) {
         // best-effort
     }

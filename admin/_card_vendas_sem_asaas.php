@@ -33,7 +33,7 @@ if ($vendasSemAsaas): $podeAbrirVenda = podeAcessarVendas(); ?>
   <h2 style="margin-bottom:1rem">💳 Venda assinada sem cobrança no Asaas (<?= count($vendasSemAsaas) ?>)</h2>
   <p style="color:var(--muted);font-size:.85rem;margin-top:-.5rem">
     Contrato já assinado, mas as parcelas ainda estão só no sistema — <strong>o cliente não recebe boleto/Pix</strong>
-    até alguém abrir a venda e clicar em <strong>"💳 Gerar cobrança real no Asaas"</strong> (card do parcelamento).
+    até alguém abrir a venda e clicar em <strong>"👁️ Ver prévia das cobranças no Asaas"</strong> (card do parcelamento), conferir e confirmar.
     A entrada fica de fora: ela é conferida pelo extrato do C6.
     <?= asaasConfigured() ? '' : ' ⚠️ Chave do Asaas não configurada em Configurações.' ?>
   </p>

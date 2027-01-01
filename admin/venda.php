@@ -416,8 +416,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 // 30/11/2026, venda #127 — "recriar parcelamento e criar no Asaas":
                 // quando a venda ficou sem parcela nenhuma, o formulário manda
                 // qtd/valor/1ª data (pra ajustar antes de gerar de novo).
+                // 01/01/2027, "prévia das cobranças antes de gerar no Asaas" —
+                // só gera depois de abrir a prévia e marcar "conferi".
                 $erroRefazer = '';
-                if (isset($_POST['refazer_qtd'])) {
+                $overrideAsaas = isset($_POST['refazer_qtd']) ? ['qtd' => (int)$_POST['refazer_qtd'],
+                    'valor' => valorMonetario((string)($_POST['refazer_valor'] ?? '')) ?? 0.0, 'data' => (string)($_POST['refazer_data'] ?? '')] : null;
+                if (($_POST['previa_conferida'] ?? '') !== '1') {
+                    $erroRefazer = 'Abra a prévia, confira as cobranças e marque "Conferi" antes de gerar no Asaas.';
+                } else {
+                    $prevCheck = asaasPreviaCobrancaVenda((int)$id, $overrideAsaas);
+                    if (!$prevCheck['ok']) $erroRefazer = $prevCheck['erro'];
+                    elseif ($prevCheck['bloqueios']) $erroRefazer = 'Não gerado: ' . implode(' ', $prevCheck['bloqueios']);
+                }
+                if ($erroRefazer === '' && isset($_POST['refazer_qtd'])) {
                     $rqQtd = (int)$_POST['refazer_qtd'];
                     $rqValor = valorMonetario((string)($_POST['refazer_valor'] ?? '')) ?? 0.0;
                     $rqData = (string)($_POST['refazer_data'] ?? '');
@@ -438,6 +449,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 auditoriaRegistrar($rConv['ok'] ? 'asaas_cobranca_manual' : 'asaas_cobranca_manual_falhou',
                     (int)$_SESSION['admin_id'], (string)($_SESSION['admin_nome'] ?? ''), 'venda', (int)$id,
                     $rConv['ok'] ? "{$rConv['criadas']} parcela(s) criada(s) no Asaas." : mb_substr((string)$rConv['erro'], 0, 400));
+            } elseif ($acao === 'previa_asaas') {
+                // 01/01/2027 — só leitura: monta a prévia (modal) do que vai pro Asaas.
+                $overrideAsaas = isset($_POST['refazer_qtd']) ? ['qtd' => (int)$_POST['refazer_qtd'],
+                    'valor' => valorMonetario((string)($_POST['refazer_valor'] ?? '')) ?? 0.0, 'data' => (string)($_POST['refazer_data'] ?? '')] : null;
+                $previaAsaas = asaasPreviaCobrancaVenda((int)$id, $overrideAsaas);
+                $previaAsaasOverride = $overrideAsaas;
+                if (!$previaAsaas['ok']) { $erro = $previaAsaas['erro']; $previaAsaas = null; }
             } elseif ($acao === 'conferir_asaas') {
                 // 30/11/2026, "como podemos verificar se gerou" — só leitura
                 // no Asaas: mostra as cobranças que existem lá pro comprador.
@@ -2250,9 +2268,9 @@ function adicionarParteEntrada() {
                 <b>⚠️ Essa venda está sem parcelas</b> — só a entrada continua ativa. Confira os números e gere as parcelas direto no Asaas
                 (o comprador paga por boleto mensal, com QR Pix no próprio boleto). A entrada não é mexida.
             </div>
-            <form method="post" onsubmit="return confirmarAcao(this, 'Gerar as parcelas no Asaas com esses números? O comprador passa a receber a cobrança.')">
+            <form method="post">
                 <?= csrfField() ?>
-                <input type="hidden" name="acao" value="gerar_asaas_pos_assinatura">
+                <input type="hidden" name="acao" value="previa_asaas">
                 <div class="grid-2">
                     <div>
                         <label>Número de parcelas</label>
@@ -2267,11 +2285,7 @@ function adicionarParteEntrada() {
                         <small>Hoje ou depois — o Asaas não aceita data no passado.</small>
                     </div>
                 </div>
-                <?php if (!empty($avisoAsaasExistente)): ?>
-                    <label style="display:flex;gap:8px;align-items:flex-start;margin:8px 0"><input type="checkbox" name="forcar_asaas" value="1" style="width:auto;min-width:22px;min-height:22px">
-                        <span>Conferi no Asaas: as cobranças que já existem são de outra coisa — <b>gerar mesmo assim</b>.</span></label>
-                <?php endif; ?>
-                <button type="submit">💳 Gerar parcelas no Asaas</button>
+                <button type="submit">👁️ Ver prévia das cobranças no Asaas</button>
             </form>
         <?php elseif ($v['etapa'] === 'vendido' && asaasConfigured() && $temParcelaLocalParaConverter && $planoPeriodicidade === 'semanal'): ?>
             <p style="margin-top:14px">
@@ -2285,9 +2299,9 @@ function adicionarParteEntrada() {
                    que o comprador paga por boleto mensal (com QR Pix). A entrada continua como está, nunca passa por
                    aqui.</small>
             </p>
-            <form method="post" onsubmit="return confirmarAcao(this, 'Gerar cobrança real no Asaas? Isso cancela as parcelas locais ainda pendentes e recria as mesmas como cobrança de verdade (boleto mensal) no Asaas. A entrada continua local, intocada.')">
+            <form method="post">
                 <?= csrfField() ?>
-                <input type="hidden" name="acao" value="gerar_asaas_pos_assinatura">
+                <input type="hidden" name="acao" value="previa_asaas">
                 <?php if ((string)($v['parcelamento_primeira_parcela_data'] ?? '') < date('Y-m-d')): ?>
                     <p class="alerta-info" style="margin:8px 0">A 1ª parcela do plano (<?= $v['parcelamento_primeira_parcela_data'] ? date('d/m/Y', strtotime($v['parcelamento_primeira_parcela_data'])) : '—' ?>) já passou — o Asaas não aceita data no passado. Escolha a nova data:</p>
                     <input type="hidden" name="refazer_qtd" value="<?= e((string)($v['parcelamento_qtd_parcelas'] ?: '')) ?>">
@@ -2295,13 +2309,11 @@ function adicionarParteEntrada() {
                     <label>Vencimento da 1ª parcela no Asaas</label>
                     <input type="date" name="refazer_data" required min="<?= date('Y-m-d') ?>" style="max-width:240px">
                 <?php endif; ?>
-                <?php if (!empty($avisoAsaasExistente)): ?>
-                    <label style="display:flex;gap:8px;align-items:flex-start;margin:8px 0"><input type="checkbox" name="forcar_asaas" value="1" style="width:auto;min-width:22px;min-height:22px">
-                        <span>Conferi no Asaas: as cobranças que já existem são de outra coisa — <b>gerar mesmo assim</b>.</span></label>
-                <?php endif; ?>
-                <button type="submit">💳 Gerar cobrança real no Asaas</button>
+                <button type="submit">👁️ Ver prévia das cobranças no Asaas</button>
+                <small style="display:block;margin-top:6px">Nada vai pro Asaas até você conferir e confirmar na prévia.</small>
             </form>
         <?php endif; ?>
+        <?php if (!empty($previaAsaas)) include __DIR__ . '/_previa_asaas.php'; ?>
     <?php elseif (!$v['oportunidade_id']): ?>
         <p><small>⏳ Vincule um veículo da frota antes de gerar o parcelamento.</small></p>
     <?php else: ?>
