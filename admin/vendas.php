@@ -494,6 +494,29 @@ if ($mesVendidas !== '') {
     $where .= " AND strftime('%Y-%m', COALESCE(v.data_venda, v.updated_at)) = ?";
     $params[] = $mesVendidas;
 }
+// 01/01/2027, "filtro personalizado últimos 3 meses, permita escolher ano" —
+// período relativo (3/6/12 meses) ou ano inteiro; vence o "Mês da venda".
+$periodoVendidas = ($abaVendidas && in_array($_GET['periodo'] ?? '', ['3m', '6m', '12m', 'ano'], true)) ? (string)$_GET['periodo'] : '';
+$anoVendidas = preg_match('/^\d{4}$/', (string)($_GET['ano'] ?? '')) ? (int)$_GET['ano'] : (int)date('Y');
+$anoVendidas = max(2020, min((int)date('Y') + 1, $anoVendidas));
+if ($periodoVendidas !== '') {
+    if ($mesVendidas !== '') { // período vence o mês: tira o filtro de mês já aplicado
+        $where = str_replace(" AND strftime('%Y-%m', COALESCE(v.data_venda, v.updated_at)) = ?", '', $where);
+        array_pop($params);
+        $mesVendidas = '';
+    }
+    if ($periodoVendidas === 'ano') {
+        $where .= " AND strftime('%Y', COALESCE(v.data_venda, v.updated_at)) = ?";
+        $params[] = (string)$anoVendidas;
+    } else {
+        $where .= " AND date(COALESCE(v.data_venda, v.updated_at)) >= date('now', 'localtime', ?)";
+        $params[] = '-' . (int)$periodoVendidas . ' months';
+    }
+}
+$rotuloPeriodoVendidas = match ($periodoVendidas) {
+    '3m' => 'últimos 3 meses', '6m' => 'últimos 6 meses', '12m' => 'últimos 12 meses',
+    'ano' => 'ano ' . $anoVendidas, default => '',
+};
 // 30/10/2026, "filtrar por contratos ok" — assinado x sem contrato assinado.
 $contratoFiltroVendidas = ($abaVendidas && in_array($_GET['contrato'] ?? '', ['ok', 'sem'], true)) ? (string)$_GET['contrato'] : '';
 if ($contratoFiltroVendidas !== '') {
@@ -504,6 +527,23 @@ if ($filtroDataVendaAtivo) {
     $where .= " AND date({$refVendaExpr}) BETWEEN ? AND ?";
     $params[] = $fDe;
     $params[] = $fAte;
+}
+
+// 01/01/2027, "adiciona gerar PDF — dados compra, nome cliente, parcelas":
+// lista TUDO que bate com o filtro da aba ✅ Vendidas (sem paginação).
+if ($abaVendidas && ($_GET['pdf'] ?? '') === '1') {
+    ob_start();
+    require_once __DIR__ . '/../includes/vendas_fechadas_pdf.php';
+    pdfAtivarMarcaDagua();
+    $tituloPdfV = 'Vendas fechadas' . ($rotuloPeriodoVendidas ? ' — ' . $rotuloPeriodoVendidas
+        : ($mesVendidas ? ' — ' . date('m/Y', strtotime($mesVendidas . '-01')) : ''))
+        . ($contratoFiltroVendidas === 'ok' ? ' (contrato assinado)' : ($contratoFiltroVendidas === 'sem' ? ' (sem contrato assinado)' : ''))
+        . ($busca !== '' ? ' — busca: ' . $busca : '');
+    $pdfV = gerarPdfVendasFechadas($db, "{$joinContratoVendaAssinado} {$where}", $params, $tituloPdfV);
+    auditoriaRegistrarDocumentoAberto('venda', 0, 'PDF de vendas fechadas: ' . $tituloPdfV);
+    while (ob_get_level()) ob_end_clean();
+    $pdfV->Output('I', 'vendas_fechadas_' . date('Y-m-d') . '.pdf');
+    exit;
 }
 
 // LEFT JOIN — desde 17/09/2026 uma negociação pode não ter veículo
@@ -1491,6 +1531,7 @@ function vitrineFiltrar(termo) {
         elseif ($etapaFiltro !== '') $gestaoManterV['etapa'] = $etapaFiltro;
         if ($busca !== '') $gestaoManterV['q'] = $busca;
         if ($mesVendidas !== '') $gestaoManterV['mes'] = $mesVendidas;
+        if ($periodoVendidas !== '') { $gestaoManterV['periodo'] = $periodoVendidas; if ($periodoVendidas === 'ano') $gestaoManterV['ano'] = (string)$anoVendidas; }
         if ($contratoFiltroVendidas !== '') $gestaoManterV['contrato'] = $contratoFiltroVendidas;
         echo filtroGestaoForm('/admin/vendas.php', $gestaoManterV, $tempFiltro, $periodoEntrada, $entradaDe, $entradaAte, $ordemLista, $ufFiltro);
     ?>
@@ -1554,7 +1595,11 @@ if ($podeSelecionarEmMassa):
 <?php endif; ?>
 <?php if ($abaVendidas): ?>
 <div class="card">
-    <h3 style="margin-top:0">✅ Vendas fechadas<?= $mesVendidas ? ' — ' . e(date('m/Y', strtotime($mesVendidas . '-01'))) : '' ?></h3>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+    <h3 style="margin:0">✅ Vendas fechadas<?= $rotuloPeriodoVendidas ? ' — ' . e($rotuloPeriodoVendidas) : ($mesVendidas ? ' — ' . e(date('m/Y', strtotime($mesVendidas . '-01'))) : '') ?></h3>
+    <?php $qsPdfV = $_GET; $qsPdfV['etapa'] = 'vendido'; $qsPdfV['pdf'] = '1'; unset($qsPdfV['pagina']); ?>
+    <a class="btn" style="width:auto;margin:0" target="_blank" rel="noopener" href="/admin/vendas.php?<?= e(http_build_query($qsPdfV)) ?>">📄 Gerar PDF</a>
+    </div>
     <div class="stat-grid" style="margin-bottom:12px">
         <div class="stat-card sucesso"><div class="valor"><?= (int)$resumoVendidas['qtd'] ?></div><div class="rotulo">Carros vendidos</div></div>
         <div class="stat-card sucesso"><div class="valor"><?= moedaVenda((float)$resumoVendidas['total']) ?></div><div class="rotulo">Valor total vendido</div></div>
@@ -1566,6 +1611,16 @@ if ($podeSelecionarEmMassa):
         <input type="hidden" name="etapa" value="vendido">
 <?= filtroGestaoHiddens($gestaoQsPartes) ?>
         <div style="flex:1;min-width:180px"><label>Buscar</label><input type="text" name="q" value="<?= e($busca) ?>" placeholder="Comprador, telefone, modelo ou placa"></div>
+        <div><label>Período</label><select name="periodo" onchange="var a=this.form.querySelector('[data-ano]');if(a)a.hidden=this.value!=='ano';">
+            <option value="">Por mês / todos</option>
+            <option value="3m" <?= $periodoVendidas === '3m' ? 'selected' : '' ?>>Últimos 3 meses</option>
+            <option value="6m" <?= $periodoVendidas === '6m' ? 'selected' : '' ?>>Últimos 6 meses</option>
+            <option value="12m" <?= $periodoVendidas === '12m' ? 'selected' : '' ?>>Últimos 12 meses</option>
+            <option value="ano" <?= $periodoVendidas === 'ano' ? 'selected' : '' ?>>Ano inteiro</option>
+        </select></div>
+        <div data-ano <?= $periodoVendidas === 'ano' ? '' : 'hidden' ?>><label>Ano</label><select name="ano">
+            <?php for ($a = (int)date('Y'); $a >= 2024; $a--): ?><option value="<?= $a ?>" <?= $anoVendidas === $a ? 'selected' : '' ?>><?= $a ?></option><?php endfor; ?>
+        </select></div>
         <div><label>Mês da venda</label><input type="month" name="mes" value="<?= e($mesVendidas) ?>"></div>
         <div><label>Contrato</label><select name="contrato">
             <option value="">Todos</option>
@@ -1573,7 +1628,7 @@ if ($podeSelecionarEmMassa):
             <option value="sem" <?= $contratoFiltroVendidas === 'sem' ? 'selected' : '' ?>>⚠️ Sem contrato assinado</option>
         </select></div>
         <button type="submit" style="width:auto;margin:0">Filtrar</button>
-        <?php if ($mesVendidas || $busca || $contratoFiltroVendidas): ?><a class="btn" href="/admin/vendas.php?etapa=vendido">Limpar</a><?php endif; ?>
+        <?php if ($mesVendidas || $periodoVendidas || $busca || $contratoFiltroVendidas): ?><a class="btn" href="/admin/vendas.php?etapa=vendido">Limpar</a><?php endif; ?>
     </form>
     <table class="tabela-oportunidades" style="margin-top:12px">
         <thead>
@@ -1581,7 +1636,7 @@ if ($podeSelecionarEmMassa):
         </thead>
         <tbody>
         <?php if (!$vendas): ?>
-            <tr><td colspan="10">Nenhuma venda fechada<?= ($mesVendidas || $busca || $contratoFiltroVendidas) ? ' com esse filtro' : ' ainda' ?>.</td></tr>
+            <tr><td colspan="10">Nenhuma venda fechada<?= ($mesVendidas || $periodoVendidas || $busca || $contratoFiltroVendidas) ? ' com esse filtro' : ' ainda' ?>.</td></tr>
         <?php endif; ?>
         <?php foreach ($vendas as $v): $pv = $parcVendidas[(int)$v['id']] ?? null; ?>
             <tr class="linha-clicavel" onclick="if (!event.target.closest('a')) location.href='/admin/venda.php?id=<?= (int)$v['id'] ?>'" style="cursor:pointer">
